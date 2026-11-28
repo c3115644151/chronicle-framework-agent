@@ -55,8 +55,27 @@ internal sealed class NativeMailboxClient : IAgentHostVillageToolsQuestNativeCli
         return Path.Combine(documents, "Mount and Blade II Bannerlord", "AgentRuns", "ChronicleAgent");
     }
 
-    internal Task<JsonDocument> ReadStateAsync(CancellationToken cancellationToken) =>
-        SendAsync("state", new JsonObject(), acceptedResponseExpected: false, cancellationToken);
+    // A Native mission load (Tavern entry, settlement transition) can hold the protocol thread longer than
+    // one command window; a timed-out state read is therefore retried a bounded number of times with a short
+    // pause instead of failing the whole objective (contract 7.782).
+    internal async Task<JsonDocument> ReadStateAsync(CancellationToken cancellationToken)
+    {
+        const int readStateAttempts = 4;
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await SendAsync("state", new JsonObject(), acceptedResponseExpected: false, cancellationToken).ConfigureAwait(false);
+            }
+            catch (AgentHostException exception) when (attempt < readStateAttempts &&
+                string.Equals(exception.Code, "native-command-timeout", StringComparison.Ordinal))
+            {
+                AgentHostHarnessProgressTrace.RecordPassiveObservation("native-state-timeout-retried",
+                    new JsonObject { ["attempt"] = attempt, ["nextAttempt"] = attempt + 1 });
+                await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
 
     public Task<JsonDocument> ReadCampaignCheckpointAsync(CancellationToken cancellationToken) =>
         SendAsync("agentCheckpointGet", new JsonObject(), acceptedResponseExpected: false, cancellationToken);

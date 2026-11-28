@@ -197,10 +197,17 @@ function Get-GoalControlSlug([string]$control) {
         $values = @(Arg-Values $planner 'ObjectiveId')
         $snap = Get-Arg (Get-Arg $obs 'state') 'objectiveSnapshot'
         $pick = $null
-        # Prefer the first listed value whose current Journal objective is not yet met.
+        # Cheapest unmet objective first: the stub has no judgement of its own, so it finishes the leg with the
+        # smallest remaining gap instead of grinding one leg until the decision budget ends. This exercises all
+        # four EYC legs in a bounded run instead of spending every decision on the gold grind (contract 7.782).
+        $bestGap = $null
         foreach ($v in $values) {
             $node = Get-Arg $snap ([string]$v)
-            if ($null -ne $node -and (Get-Arg $node 'met') -ne $true) { $pick = [string]$v; break }
+            if ($null -eq $node -or (Get-Arg $node 'met') -eq $true) { continue }
+            $target = [double](Get-Arg $node 'target')
+            $current = [double](Get-Arg $node 'current')
+            $gap = $target - $current
+            if ($null -eq $bestGap -or $gap -lt $bestGap) { $bestGap = $gap; $pick = [string]$v }
         }
         # Fallback: first listed value, or a snapshot-derived unmet objective.
         if (-not $pick -and $values.Count -gt 0) { $pick = [string]$values[0] }
@@ -211,7 +218,7 @@ function Get-GoalControlSlug([string]$control) {
             }
         }
         if (-not $pick) { $pick = 'partySize' }
-        return @{ action = 'selectEstablishYourClanObjective'; arguments = @{ ObjectiveId = $pick }; rationale = 'deterministic: first currently unmet selectable EYC objective' }
+        return @{ action = 'selectEstablishYourClanObjective'; arguments = @{ ObjectiveId = $pick }; rationale = 'deterministic: smallest remaining objective gap; selectable EYC objective' }
     }
     if ($actions.Count -eq 0) {
         if ($controls -ccontains 'done') { return @{ control = 'done'; rationale = 'deterministic: no further safe action' } }

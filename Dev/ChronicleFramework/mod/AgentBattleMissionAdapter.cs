@@ -15,9 +15,16 @@ namespace ChronicleFramework;
 
 internal static class ChronicleAgentBattleMissionAdapter
 {
-    private const float NativeThirdPersonBattleCameraElevation = 0f;
-    private const float NativeThirdPersonBattleCameraNearVerticalThreshold = -0.7f;
+    // Native's third-person camera sits slightly below the horizon; 0f is exactly at eye level and
+    // -0.7f is nearly overhead. Reset lifts a steeply downward camera back to this native-like angle.
+    private const float NativeThirdPersonBattleCameraElevation = -0.2f;
+    private const float NativeThirdPersonBattleCameraNearVerticalThreshold = -0.35f;
     private const float NativeThirdPersonBattleCameraBearingFollowThreshold = 0.02f;
+    // The camera is eased toward the agent heading instead of being snapped to it: a per-frame snap on a
+    // turning AI agent reads as violent shaking, and writing the controller look direction every frame made
+    // the AI look and the camera correction fight each other (contract 7.782).
+    private const float NativeThirdPersonBattleCameraMaxBearingStep = 0.05f;
+    private const float NativeThirdPersonBattleCameraMaxElevationStep = 0.03f;
     private static Mission? _deploymentFinishSubmittedForMission;
     private static Mission? _deploymentAutoDeploySubmittedForMission;
     private static Type? _nativeMainAgentControllerType;
@@ -741,21 +748,23 @@ internal static class ChronicleAgentBattleMissionAdapter
         var shouldCorrectElevation = elevation < NativeThirdPersonBattleCameraNearVerticalThreshold;
         if (!shouldTrackBearing && !shouldCorrectElevation) return;
 
-        var appliedBearing = shouldTrackBearing ? desiredBearing : bearing;
-        var appliedElevation = shouldCorrectElevation ? NativeThirdPersonBattleCameraElevation : elevation;
+        // Ease, never snap: the AI agent turns continuously, so a per-frame jump to its heading is read as
+        // shaking. Each frame moves at most one bounded step toward the target, which converges smoothly and
+        // never fights a Native update for the same frame.
+        var appliedBearing = shouldTrackBearing
+            ? bearing + Math.Sign(bearingDelta) * Math.Min(Math.Abs(bearingDelta), NativeThirdPersonBattleCameraMaxBearingStep)
+            : bearing;
+        var appliedElevation = shouldCorrectElevation
+            ? elevation + Math.Min(NativeThirdPersonBattleCameraElevation - elevation, NativeThirdPersonBattleCameraMaxElevationStep)
+            : elevation;
         if (shouldTrackBearing)
-        {
-            WriteMemberValue(missionScreen, "CameraBearing", appliedBearing);
-            var controller = GetNativeMainAgentController(mission);
-            if (controller != null)
-                WriteControllerLookDirection(controller, BuildNativeThirdPersonCameraRotation(appliedBearing, appliedElevation).f);
-        }
+            WriteMemberValue(missionScreen, "CameraBearing", WrapNativeCameraAngle(appliedBearing));
         if (shouldCorrectElevation)
         {
             WriteMemberValue(missionScreen, "CameraElevation", appliedElevation);
             WriteMemberValue(missionScreen, "_cameraElevationDelta", 0f);
         }
-        cameraFrame.rotation = BuildNativeThirdPersonCameraRotation(appliedBearing, appliedElevation);
+        cameraFrame.rotation = BuildNativeThirdPersonCameraRotation(WrapNativeCameraAngle(appliedBearing), appliedElevation);
         WriteMemberValue(combatCamera, "Frame", cameraFrame);
     }
 
