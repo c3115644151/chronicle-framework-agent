@@ -1,6 +1,6 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.785
+Contract version: 7.786
 
 ## Contract 7.747 — Host 有界驱动 Mission 会话（首次真机走通遭遇对话）
 
@@ -2312,6 +2312,17 @@ A0/A30/A60: day=91077.375, moving=False, tc=StoppablePlay   （仍然完全不�
 ```
 
 一次变更只推进一个验收层或一个消费者。新 API 先 Probe；行为代码先只读；写入原版状态前必须有基线、回滚和回归测试。
+
+## Contract 7.786 — 地图移动不推进的真因范围收窄：engine tick 在 move 之后停住
+
+探针（`TestResults/_tmp/probe-*.ps1`，方针：加载 EYC 开局存档、离开训练场、答掉 tutorial-skip 询问后再操作）：
+
+- 空闲（无移动、`tc=Stop`）：`Campaign.Current` 的私有 `CurrentTickCount` 从 **393 → 1271**（12 秒），说明 Campaign 的 tick 循环在跑；`campaignDay` 不动是因为 tc=Stop，符合预期。
+- 发出 `move`（`HandleMove` 回执 `data={"timeControlBeforeClick":"Stop","timeControlAfterClick":"StoppablePlay","mainPartyMoving":false}`）后：`CurrentTickCount` 在 15 秒内 **760 → 760**，tick 循环停了；`campaignDay` 与 `MainParty` 位置都不动。
+- 同一时刻 `campaignTimeControlMode=StoppablePlay` 而 `simplifiedTimeControlMode=Stop`；`isMainPartyWaiting=True`、`mainPartyWaitMembers=False`（`MobileParty._isWaiting` 为 false）、`mainPartyDefaultBehavior=GoToSettlement`、`mainPartyIsMoving=False`；`Campaign` 私有字段只剩 `CurrentTickCount`/`LastTimeControlMode=UnstoppablePlay`，没有明显的 lock 标记（`TimeControlModeLock=False`）。
+- `moveToPoint`（走 `MapState.ProcessTravel`，行为 GoToPoint，回执带 `nativeBehavior=GoToPoint`）与 `move`（走 `SettlementVisual.OnMapClick`）**结果完全相同**：tc 变 StoppablePlay、目标写入 `location.targetPosition`、队伍位置与 `campaignDay` 20 秒不动。因此“点击路径写错了 AI 行为”这一假设被证伪。
+
+结论（写进契约，供下一轮定位）：玩家动作本身只把模式改成 StoppablePlay 并写入目标；真正的门在更上层——一旦存在移动目标，Campaign 的 tick 循环就停住，`IsMainPartyWaiting` 保持 true，simplified 模式因此恒为 Stop。下一步应切到“谁在 tick 循环里提前 return”（`MapState.OnTick` / `Campaign.Tick` 的 pause 条件），不要再改 move/moveToPoint 或时间模式常量。
 
 ## Contract 7.785 — 同伴雇佣线接通；Renown 需要“旅行找敌”，但地图时钟仍未随移动前进
 
