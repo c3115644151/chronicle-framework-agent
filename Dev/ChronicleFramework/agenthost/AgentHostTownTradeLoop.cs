@@ -65,8 +65,78 @@ internal static class AgentHostTownTradeLoop
             currentNative = initialNative.DeepClone() as JsonObject ?? throw new AgentHostException("town-trade-initial-state-invalid", "Native returned no initial Campaign state.");
             campaignDayBefore = ReadDouble(currentNative, "campaignDay", double.NaN);
             timeControlModeBefore = ReadString(currentNative, "timeControlMode");
+            JsonObject initialState = currentNative["state"] as JsonObject ?? new JsonObject();
 
-            var initialState = currentNative["state"] as JsonObject ?? new JsonObject();
+            // The disposable EYC opening save sits in the StoryMode tutorial: the training-field menu, the
+            // skip notification, and the family-name/BannerEditor setup still have to happen before a map
+            // exists to trade on. Run those same Native steps here so the buy slice is independently runnable
+            // from that fixture instead of depending on the parent loop (contract 7.780).
+            var bootstrapEligible = false;
+            using (var bootstrapProbe = JsonDocument.Parse(currentNative.ToJsonString()))
+                bootstrapEligible = AgentHostStoryModeBootstrapLoop.IsEligibleTrainingFieldBootstrapState(bootstrapProbe.RootElement);
+            if (bootstrapEligible)
+            {
+                if (stateClient is not IAgentHostStoryModeBootstrapNativeClient bootstrapClient)
+                    throw new AgentHostException("town-trade-storymode-bootstrap-client-unavailable",
+                        "The Native transport cannot submit the visible training-field menu option, so the bounded buy cannot reach a market.");
+                var bootstrap = await AgentHostStoryModeBootstrapLoop.RunAsync(request, stateClient, bootstrapClient, provider, ledger, elapsed.Token);
+                ledger.AdoptDelegated(bootstrap);
+                actionCount += ReadInt(bootstrap, "actionsExecuted", 0);
+                if (ReadString(bootstrap, "status") != "completed")
+                    throw new AgentHostException(ReadString(bootstrap, "failureCode") ?? "town-trade-storymode-bootstrap-failed",
+                        ReadString(bootstrap, "failure") ?? "The Native StoryMode training-field exit did not reach a usable Campaign map; nothing was bought.");
+                using (var afterBootstrap = await stateClient.ReadStateAsync(elapsed.Token)) currentNative = ParseObject(afterBootstrap.RootElement);
+            }
+
+            if (stateClient is IAgentHostNativeInquiryClient setupInquiryClient && stateClient is IAgentHostStoryModeBannerEditorNativeClient setupBannerClient)
+            {
+                var setup = await AgentHostStoryModeSetupLoop.RunAsync(request, stateClient, setupInquiryClient, setupBannerClient, provider, ledger, elapsed.Token);
+                ledger.AdoptDelegated(setup);
+                actionCount += ReadInt(setup, "actionsExecuted", 0);
+                if (ReadString(setup, "status") == "failed")
+                    throw new AgentHostException(ReadString(setup, "failureCode") ?? "town-trade-storymode-setup-failed",
+                        ReadString(setup, "failure") ?? "The Native StoryMode family-name/BannerEditor setup could not be completed; nothing was bought.");
+                if (ReadString(setup, "status") == "completed")
+                {
+                    ledger.Trace.Add(new JsonObject { ["stage"] = "town-trade-storymode-setup-completed", ["termination"] = setup["termination"]?.DeepClone() });
+                    using (var afterSetup = await stateClient.ReadStateAsync(elapsed.Token)) currentNative = ParseObject(afterSetup.RootElement);
+                }
+            }
+            // The tutorial exit is a Native menu option that only appears once the StoryMode setup has run.
+            // Poll briefly, submit the visible leave option, and stop as soon as the campaign is neither waiting
+            // nor sitting inside the training-field settlement (contract 7.780).
+            for (var tutorialExitAttempt = 0; tutorialExitAttempt < 3; tutorialExitAttempt++)
+            {
+                var tutorialContext = initialState["context"] as JsonObject;
+                var tutorialLocation = initialState["location"] as JsonObject;
+                var stillWaiting = ReadBoolean(tutorialContext, "campaignMainPartyWaiting");
+                var insideTrainingField = string.Equals(ReadString(tutorialLocation, "currentSettlementId"), "tutorial_training_field", StringComparison.Ordinal);
+                if (!stillWaiting && !insideTrainingField) break;
+                if (string.Equals(ReadString(tutorialContext, "menuId"), "training_field_menu", StringComparison.Ordinal))
+                {
+                    using (var leaveReceipt = await actionClient.ExecuteTownTradeActionAsync("menuSelect",
+                        new JsonObject { ["menuId"] = "training_field_menu", ["optionId"] = "training_field_leave" }, elapsed.Token))
+                        currentNative = ParseObject(leaveReceipt.RootElement);
+                    actionCount++;
+                    ledger.Trace.Add(new JsonObject {
+                        ["stage"] = "town-trade-training-field-exit",
+                        ["attempt"] = tutorialExitAttempt + 1,
+                        ["menuId"] = "training_field_menu",
+                        ["optionId"] = "training_field_leave",
+                        ["nativeActionSent"] = true
+                    });
+                    if (ReadString(currentNative, "status") != "completed")
+                        throw new AgentHostException("town-trade-training-field-exit-rejected",
+                            "Native rejected the visible training-field leave option, so no market is reachable; nothing was bought.");
+                }
+                else
+                {
+                    await Task.Delay(1000, elapsed.Token);
+                }
+                using (var afterExit = await stateClient.ReadStateAsync(elapsed.Token)) currentNative = ParseObject(afterExit.RootElement);
+                initialState = currentNative["state"] as JsonObject ?? initialState;
+            }
+            initialState = currentNative["state"] as JsonObject ?? initialState;
             if (ReadBoolean((initialState["context"] as JsonObject)?["captivity"] as JsonObject, "isCaptive") ||
                 IsActiveEncounter(initialState))
                 throw new AgentHostException("town-trade-encounter-out-of-scope", "The town-trade buy profile requires a free Campaign Map; an encounter or captivity was present before any model decision.");
@@ -92,17 +162,6 @@ internal static class AgentHostTownTradeLoop
                     + " partyScreenMode=" + ReadString(initialState["partyScreen"] as JsonObject, "mode"));
             }
 
-            // A StoryMode tutorial can leave the campaign in a Native waiting state where the clock keeps its
-            // mode but no world time passes (contract 7.778). Travelling is impossible there, so say so instead
-            // of watching a move that can never arrive.
-            // Being inside a settlement is a normal Native waiting state: the buy happens there. Only a waiting
-            // campaign with no market and no map travel possible is fatal (contract 7.779).
-            var waitingOnFreeMap = ReadBoolean(initialState["context"] as JsonObject, "campaignMainPartyWaiting") &&
-                                   string.IsNullOrWhiteSpace(ReadString(initialState["location"] as JsonObject, "currentSettlementId")) &&
-                                   string.IsNullOrWhiteSpace(ReadString(initialState["context"] as JsonObject, "menuId"));
-            if (waitingOnFreeMap)
-                throw new AgentHostException("town-trade-campaign-waiting",
-                    "The campaign is Native-waiting with no settlement and no menu (StoryMode tutorial not finished), so no world time and no settlement travel can happen; the bounded buy needs a market or a campaign that is not waiting.");
             moveTargetId = ReadExistingNativeSettlementMoveTarget(currentNative);
             if (moveTargetId is not null)
             {

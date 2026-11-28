@@ -1,3 +1,5 @@
+契约 7.780 事实（推翻 7.777/7.779）：城镇买入切片独立跑通——TestResults/20261129-015259 确定性 provider、真机、Passed=True FixtureUnchanged=True ProcessStopped=True，resultKind=town-trade-buy、decisions=11、actions=10、buyActionsExecuted=1；回执 town_ES3/grain/amount=1/25 金、玩家金 1000→975、商人金 47128→47153、市场 59→58、玩家物品 1→2；campaignDay 从 91077.375 自然推进到 91077.604355。切片自带训练场离场与 StoryMode 家庭名/BannerEditor 设置。`Campaign.IsMainPartyWaiting=true` 是部队空闲(Hold)的正常表述，不冻结世界时间；`town-trade-campaign-waiting` 门禁已移除。
+
 契约 7.779 事实：城镇买入切片起始即判 `town-trade-campaign-waiting`——`context.campaignMainPartyWaiting=true` 且 `location.currentSettlementId` 与 `context.menuId` 皆空时立刻失败（TestResults/20261129-013040：decisions=1、actions=0），在定居点内的等待态不触发。`context` 新增发布 `campaignMainPartyWaiting`。
 
 契约 7.778 事实（纠正 7.777）：冻结的真因是 `Campaign.IsMainPartyWaiting=true`——离开训练场并答完 tutorial-skip 后 `mainPartyAtSettlement=null`、`mainPartyWaitMembers=false`、`menuId=null`，但等待标志仍为真；此时把模式设为 UnstoppableFastForward 可保持而 `campaignDay` 不动（91077.375），`Campaign.Tick` 仍在跑，`mobilePartyDefaultBehavior=Hold`。对照：同一存档走 EYC 父循环可以真实移动部队（TestResults/20261129-012301，11 决策/18 动作，最终被可见强盗打断）。因此城镇买入切片必须先走完 StoryMode 教程再落盘夹具。诊断动作 `harnessCampaignClockDiagnostics` 只读发布上述事实。

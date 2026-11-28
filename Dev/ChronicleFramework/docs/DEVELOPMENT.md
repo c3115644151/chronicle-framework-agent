@@ -1,6 +1,6 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.779
+Contract version: 7.780
 
 ## Contract 7.747 — Host 有界驱动 Mission 会话（首次真机走通遭遇对话）
 
@@ -2312,6 +2312,25 @@ A0/A30/A60: day=91077.375, moving=False, tc=StoppablePlay   （仍然完全不�
 ```
 
 一次变更只推进一个验收层或一个消费者。新 API 先 Probe；行为代码先只读；写入原版状态前必须有基线、回滚和回归测试。
+
+## Contract 7.780 — 城镇买入切片自己跑通：从 EYC 开局存档到原生买入收据
+
+切片现在自成一条可跑路径：读状态 →（需要时）提交训练场离开菜单 → 跑 StoryMode 家庭名/BannerEditor 设置 → 规划并观察原生移动 → 在城镇交易界面买入 → 校验金币逆差与物品增量。
+
+**改动**（`agenthost/AgentHostTownTradeLoop.cs`）：起始阶段依次执行 `AgentHostStoryModeBootstrapLoop`（训练场离场，若原生状态符合其入口条件）、`AgentHostStoryModeSetupLoop`（开局询问与 BannerEditor），并在教程菜单出现时用原生 `menuSelect training_field_leave` 提交离场；每一步都写 trace（`town-trade-storymode-setup-completed`、`town-trade-training-field-exit`）。
+
+**收据**（`TestResults/20261129-015259-deterministic-towntrade-eval-ChronicleEycDev-opening-20261126`，确定性 provider、真机）：
+
+```
+status=completed  resultKind=town-trade-buy  decisions=11  actionsExecuted=10  buyActionsExecuted=1
+settlementId=town_ES3  itemId=grain  amount=1  nativeTransactionAmount=25
+playerCountBefore=1 -> playerCountAfter=2   marketCount 59 -> 58
+playerGold 1000 -> 975   merchantGold 47128 -> 47153
+campaignDayBefore=91077.604355  campaignDayAfter=91077.604355  timeControlMode Stop -> Stop
+LiveModelLoopResult: Passed=True FixtureUnchanged=True ProcessStopped=True VisualEvidencePassed=True
+```
+
+**同时纠正前两条误判**：`Campaign.IsMainPartyWaiting=true` 在这份存档里是“部队空闲（Hold）”的正常表述，不冻结世界时间——同一次运行里 `campaignDay` 从 91077.375 自然推进到 91077.604（部队真的走了约 0.23 天）。7.777 的“非激活窗口冻结”和 7.779 的 `town-trade-campaign-waiting` 门禁都被这条收据推翻，门禁已移除，只保留 `campaignMainPartyWaiting` 作为观察事实。
 
 ## Contract 7.779 — 城镇买入切片直接说出“战役在等待”，不再空转
 
