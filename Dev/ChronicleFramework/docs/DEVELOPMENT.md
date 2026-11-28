@@ -1,6 +1,6 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.783
+Contract version: 7.784
 
 ## Contract 7.747 — Host 有界驱动 Mission 会话（首次真机走通遭遇对话）
 
@@ -2312,6 +2312,20 @@ A0/A30/A60: day=91077.375, moving=False, tc=StoppablePlay   （仍然完全不�
 ```
 
 一次变更只推进一个验收层或一个消费者。新 API 先 Probe；行为代码先只读；写入原版状态前必须有基线、回滚和回归测试。
+
+## Contract 7.784 — 观察层不再杀死 state；酒馆会话可走通
+
+7.783 只修了 `CurrentSentenceText`，下一次运行又暴露了第二处：`CurOptions` 在首个原生选项出现前是 null，读 `.Count` 同样是 NRE（`AgentObserver.cs:1029`），而且它发生在 `WriteResponse` 组装观察时，连 rejected 回执都写不出去。
+
+**改动**：
+
+- `CurOptions` 的读取与遍历放进 try/catch，null 按空数组处理，异常发布 `optionReadError`；
+- `BuildSnapshotJson` 里把整个 `BuildMissionObservationJson()` 包进 try/catch：任何未知原生 null 只让 `mission` 变成 `{"observationError":"<类型>"}` 并写 `mission-observation-failed` 日志，`state` 照常返回；
+- 修掉一处自己引入的 JSON 未闭合回归（options 数组只关了 `]` 没关会话对象 `}`，Host 报 `Expected depth to be zero at the end of the JSON payload`，`TestResults/20261129-042632`）。
+
+**验证**（`TestResults/20261129-043305`，确定性 provider、真机）：运行跑满 `decisions=161`、`actionsExecuted=211`，trace 含 `native-tavern-entry-transition-confirmed`、`native-tavern-mission-startup-settle`、`native-mission-activity-ended`、`mission-conversation-native-action`——进入酒馆、settle 启动、会话动作、离开流程都发生了，协议不再因观察层异常而失联。整轮结束于 `establish-clan-autonomy-budget-exhausted`。
+
+**仍未达成（阶段①的主要缺口）**：`objectiveSnapshot` 全程未动（gold 1000/2000、partySize 1/25、renown 20/50、companions 0/1），`companions` 子流程以 `companion-decision-budget-exhausted` 结束，另有 14 次 `native-map-move-passive-observation` 消耗预算。也就是说：**能进酒馆、能说话、能离开，但招不到同伴、涨不了金币**——这是下一轮要正面解决的产出问题，而不是稳定性问题。
 
 ## Contract 7.783 — 酒馆“超时”真因是 state 自己抛 NRE；失败也先把回执写出去
 

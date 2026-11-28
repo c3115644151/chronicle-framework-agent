@@ -355,7 +355,17 @@ internal static class ChronicleAgentObserver
         json.Append("\"hostilePartyCount\":").Append(hostileParties.Length);
         json.Append(",\"nearestHostileDistance\":").Append(hostileParties.Length == 0 ? "null" : Number(hostileParties[0].Distance));
         json.Append(",\"hostileStrength\":").Append(Number(hostileParties.Sum(item => item.Item.Party.EstimatedStrength))).Append('}');
-        json.Append(",\"mission\":").Append(BuildMissionObservationJson());
+        // The observer must never kill the protocol response: an unknown Native null inside the mission view
+        // becomes an observable fact on the mission object instead of a dead `state` command (contract 7.784).
+        try
+        {
+            json.Append(",\"mission\":").Append(BuildMissionObservationJson());
+        }
+        catch (Exception missionObservationException)
+        {
+            ChronicleDiagnostics.Write("mission-observation-failed|type=" + missionObservationException.GetType().Name + "|message=" + missionObservationException.Message);
+            json.Append(",\"mission\":{\"observationError\":\"").Append(Escape(missionObservationException.GetType().Name)).Append("\"}");
+        }
         json.Append('}');
         return json.ToString();
     }
@@ -1024,19 +1034,36 @@ internal static class ChronicleAgentObserver
                 json.Append(",\"conversationReadError\":\"").Append(Escape(missionConversationReadError)).Append('"');
             Property(json, "heroId", missionConversationManager.OneToOneConversationHero?.StringId, true);
             Property(json, "heroName", missionConversationManager.OneToOneConversationHero?.Name?.ToString(), true);
-            json.Append(",\"options\":[");
-            var missionOptions = missionConversationManager.CurOptions;
-            for (var optionIndex = 0; optionIndex < missionOptions.Count; optionIndex++)
+            // CurOptions can be null before the first Native option exists (a Tavern Mission publishes the
+            // manager first); reading .Count on it was the second NRE that killed the state response.
+            var optionsJson = new System.Text.StringBuilder();
+            string optionReadError = null;
+            try
             {
-                if (optionIndex > 0) json.Append(',');
-                var missionOption = missionOptions[optionIndex];
-                json.Append('{');
-                Property(json, "id", missionOption.Id);
-                Property(json, "text", missionOption.Text?.ToString(), true);
-                json.Append(",\"clickable\":").Append(Bool(missionOption.IsClickable));
-                json.Append('}');
+                var missionOptions = missionConversationManager.CurOptions;
+                if (missionOptions != null)
+                {
+                    for (var optionIndex = 0; optionIndex < missionOptions.Count; optionIndex++)
+                    {
+                        if (optionIndex > 0) optionsJson.Append(',');
+                        var missionOption = missionOptions[optionIndex];
+                        optionsJson.Append('{');
+                        Property(optionsJson, "id", missionOption.Id);
+                        optionsJson.Append(",\"text\":").Append(missionOption.Text == null ? "null" : "\"" + Escape(missionOption.Text.ToString()) + "\"");
+                        optionsJson.Append(",\"clickable\":").Append(Bool(missionOption.IsClickable));
+                        optionsJson.Append('}');
+                    }
+                }
             }
-            json.Append("]}");
+            catch (Exception optionReadException)
+            {
+                optionReadError = optionReadException.GetType().Name;
+                optionsJson.Clear();
+            }
+            json.Append(",\"options\":[").Append(optionsJson.ToString()).Append(']');
+            if (optionReadError != null)
+                json.Append(",\"optionReadError\":\"").Append(Escape(optionReadError)).Append('"');
+            json.Append('}');
         }
         if (missionConversationManager != null && !_missionConversationSurfaceLogged)
         {
