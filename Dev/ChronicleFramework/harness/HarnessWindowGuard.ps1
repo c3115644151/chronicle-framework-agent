@@ -6,7 +6,7 @@ Add-Type -Namespace "" -Name ChronicleWindowGuard -MemberDefinition @'
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr handle);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr handle, out uint processId);
-    public static System.Threading.Thread StartRestoring(System.IntPtr prior, int gameProcessId, int seconds) {
+    public static void StartRestoring(System.IntPtr prior, int gameProcessId, int seconds) {
         var thread = new System.Threading.Thread(() => {
             for (var step = 0; step < seconds; step++) {
                 try {
@@ -20,7 +20,6 @@ Add-Type -Namespace "" -Name ChronicleWindowGuard -MemberDefinition @'
         });
         thread.IsBackground = true;
         thread.Start();
-        return thread;
     }
 '@
 }

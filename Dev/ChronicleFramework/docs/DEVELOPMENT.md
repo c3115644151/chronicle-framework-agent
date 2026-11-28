@@ -1,6 +1,6 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.776
+Contract version: 7.777
 
 ## Contract 7.747 — Host 有界驱动 Mission 会话（首次真机走通遭遇对话）
 
@@ -2313,6 +2313,24 @@ A0/A30/A60: day=91077.375, moving=False, tc=StoppablePlay   （仍然完全不�
 
 一次变更只推进一个验收层或一个消费者。新 API 先 Probe；行为代码先只读；写入原版状态前必须有基线、回滚和回归测试。
 
+## Contract 7.777 — 战役时钟在非激活窗口下不走，买入收据前的事实澄清
+
+目的：把“城镇买入切片为什么还拿不到收据”从猜测变成可复现的引擎事实。
+
+**观测**（`TestResults/_tmp/probe-adv2.log`、`probe-lease.log`、`probe-focus-time.log`）：
+
+- `campaignDay` 恒为 91077.375，`engineTickCount` 停在 2；
+- `advance -Days 0.1` 只让日期前进 0.001 天（一帧的量）并立刻退回 `Stop`；
+- 直接改 `TimeControlMode` 为 `StoppableFastForward` 后模式能保持，但日期仍不动；
+- `Campaign.Tick()` 每帧都被调用（一次采样里 20 秒 1000+ 次），说明不是主循环停摆；
+- 同一次运行里 `partyIsMoving=false`，城镇移动被接受但部队不动。
+
+**结论**：只要 harness 窗口保持非激活（7.776 的 `WS_EX_NOACTIVATE`），引擎就不推进战役时间与地图移动；这不是 Host 逻辑、时间控制动作或移动守卫的问题。此前 `probe-foreground*` 系列证明 `SetForegroundWindow` 从后台进程拿不到前台，所以“后台推进”在当前窗口策略下没有可行实现。
+
+**连带修复**：`harness/HarnessWindowGuard.ps1` 的 `StartRestoring` 返回 `Thread`，调用点未丢弃，线程对象被写进 `Agent-Cli load` 的 stdout，导致 `Agent CLI 'load' returned invalid JSON`（`TestResults/20261129-004048`）。方法改为 `void`，调用点加 `$null =`。
+
+**未决**：城镇买入切片需要一个“已经站在城镇里”的起点，或者允许 harness 在被观测的这段时间里激活窗口。前者要一次真实旅行（依赖战役时间），后者与 7.776 的“不抢桌面”直接冲突，需要产品取舍。
+
 ## Contract 7.776 — 启动不再抢桌面：不抢前台、不抓鼠标
 
 用户反馈（m19570）：启动客户端会抢走屏幕上层与鼠标。定位到两个来源并分别修掉：
@@ -3481,3 +3499,4 @@ Checkpoint `83c570e4` (`461F736AAAA965CADB5C371A2709ADEDC190D2A8BE1B9C4317694F26
 The run used 39 accepted decisions/40 requests, 102,911 prompt/16,267 completion tokens; FreeLLMAPI provided no price receipts.
 
 A loopback FreeLLMAPI `/v1/usage` snapshot after this run reported the same November aggregate as the pre-run snapshot: 434 requests and 1,355,263 tokens, mostly Kilo. It did not reflect this run's 40 requests; treat it as a gateway-wide ledger with incomplete coverage, not proof of zero cost. Separate JSON-object fallback at `TestResults/20261121-083638` received HTTP 429 before inference; there was no retry hint or correlated FreeLLMAPI proxy entry, so no network/proxy cause is asserted.
+

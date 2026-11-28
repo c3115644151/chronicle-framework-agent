@@ -160,6 +160,13 @@ internal static class ChronicleAgentObserver
         json.Append(",\"inquiryOpen\":").Append(Bool(nativeInquiryOpen));
         Property(json, "inquiryActiveGameState", activeGameState?.GetType().Name, true);
         json.Append(",\"campaignTimeMode\":").Append(Campaign.Current == null ? "null" : "\"" + Campaign.Current.TimeControlMode.ToString() + "\"");
+        // Why the campaign may not tick: the state stack decides who calls Campaign.Tick. Publish it.
+        Property(json, "activeStateType", activeGameState?.GetType().FullName, true);
+        json.Append(",\"missionActive\":").Append(Bool(Mission.Current != null));
+        Property(json, "missionMode", Mission.Current?.Mode.ToString(), true);
+        json.Append(",\"mapScreenReady\":").Append(Bool(MapScreen.Instance?.IsReady == true));
+        json.Append(",\"mainPartyMoving\":").Append(Bool(MobileParty.MainParty?.IsMoving == true));
+        json.Append(",\"timeControlModeLockedByCampaign\":").Append(Bool(Campaign.Current?.TimeControlModeLock == true));
         json.Append(",\"engineTickCount\":").Append(ChronicleCampaignBehavior.CampaignTickCount);
         json.Append(",\"engineDeltaTime\":").Append(ChronicleCampaignBehavior.LastCampaignDeltaTime.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
         json.Append(",\"engineCampaignDay\":").Append(double.IsNaN(ChronicleCampaignBehavior.LastCampaignDay) ? "null" : ChronicleCampaignBehavior.LastCampaignDay.ToString("R", System.Globalization.CultureInfo.InvariantCulture));

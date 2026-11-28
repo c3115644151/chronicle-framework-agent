@@ -1,3 +1,5 @@
+契约 7.777 事实：harness 窗口保持非激活时，引擎不推进战役时间与地图移动——`campaignDay` 恒 91077.375、`advance 0.1` 只前进 0.001 天并退回 Stop、直接把模式设为 StoppableFastForward 可保持但日期不动、Campaign.Tick 每帧仍在跑（20 秒 1000+ 次）、partyIsMoving=false。因此城镇买入切片不能靠“旅行到第二个城镇”取得收据，除非允许窗口激活。另：HarnessWindowGuard.StartRestoring 返回 Thread 对象污染 Agent-Cli load 的 stdout（invalid JSON），已改为 void + `$null =`。
+
 # 当前主线：AI自主游玩 Bannerlord 单机 Campaign
 
 ## 当前产品方向（2026-10-19）

@@ -42,6 +42,9 @@ internal static class AgentHostTownTradeLoop
         const int MaxFrozenTimeWaits = 30;
         const int MaxEncounterWaits = 20;
         var moveStartPending = false;
+        // An autonomous slice owns its clock: a settlement move issued while Campaign time is stopped would
+        // never arrive, so the bounded buy resumes the Native clock itself instead of waiting forever.
+        var moveResumeAttempts = 0;
         var rejectedProviderDecisions = 0;
         JsonArray? safeTowns = null;
         var visitedTowns = new HashSet<string>(StringComparer.Ordinal);
@@ -211,6 +214,31 @@ internal static class AgentHostTownTradeLoop
                     currentNative = ParseObject(resumeResponse.RootElement);
                     if (ReadString(currentNative, "status") != "completed")
                         throw new AgentHostException("town-trade-move-resume-rejected", "Native rejected the resume needed to advance a stalled settlement move; no purchase was attempted.");
+                    continue;
+                }
+                if (movingNow && moveTargetId is not null &&
+                    !AgentHostNativeMapMovementMonitor.IsCampaignTimeAdvancing(currentNative))
+                {
+                    // The move was accepted while the Native clock sat at Stop; watching passively can never
+                    // arrive. Resume once per attempt, traced, and keep the wait bounded.
+                    if (moveResumeAttempts >= 3)
+                        throw new AgentHostException("town-trade-move-resume-ineffective",
+                            "Native accepted the bounded settlement move but Campaign time stayed stopped after three resume requests; nothing was bought.");
+                    moveResumeAttempts++;
+                    ledger.Trace.Add(new JsonObject
+                    {
+                        ["stage"] = "town-trade-move-resumed-for-autonomous-wait",
+                        ["targetSettlementId"] = moveTargetId,
+                        ["attempt"] = moveResumeAttempts,
+                        ["timeControlModeBefore"] = ReadString(currentNative, "timeControlMode"),
+                        ["campaignDay"] = ReadDouble(currentNative, "campaignDay", double.NaN)
+                    });
+                    using (var resumed = await actionClient.ExecuteTownTradeActionAsync("resume", new JsonObject(), elapsed.Token))
+                        currentNative = ParseObject(resumed.RootElement);
+                    actionCount++;
+                    if (ReadString(currentNative, "status") != "completed")
+                        throw new AgentHostException("town-trade-move-resume-rejected",
+                            "Native rejected the resume that the bounded settlement move needs to arrive; nothing was bought.");
                     continue;
                 }
                 if (movingNow && moveTargetId is not null && passiveMoveWaits < MaxPassiveMoveWaits)
