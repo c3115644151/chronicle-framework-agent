@@ -1,6 +1,6 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.778
+Contract version: 7.779
 
 ## Contract 7.747 — Host 有界驱动 Mission 会话（首次真机走通遭遇对话）
 
@@ -2312,6 +2312,14 @@ A0/A30/A60: day=91077.375, moving=False, tc=StoppablePlay   （仍然完全不�
 ```
 
 一次变更只推进一个验收层或一个消费者。新 API 先 Probe；行为代码先只读；写入原版状态前必须有基线、回滚和回归测试。
+
+## Contract 7.779 — 城镇买入切片直接说出“战役在等待”，不再空转
+
+7.778 找到了等待态，这一条把它变成切片的即时判据。
+
+改动：`agenthost/AgentHostTownTradeLoop.cs` 起始判定新增 `town-trade-campaign-waiting`——当 `context.campaignMainPartyWaiting` 为真、`location.currentSettlementId` 为空、`context.menuId` 为空时立刻失败并说明“没有市场、也无法旅行”；`mod/AgentObserver.cs` 的 `context` 新发布 `campaignMainPartyWaiting`（取 `Campaign.Current.IsMainPartyWaiting`）。等待态但**在定居点里**不触发：那种情况下切片照常在当地买入。
+
+验证（`TestResults/20261129-013040-deterministic-towntrade-eval-ChronicleEycDev-opening-20261126`）：`failureCode=town-trade-campaign-waiting`、`decisionCount=1`、`actionsExecuted=0`；对照修复前同一夹具是 `town-trade-move-time-frozen`，要空转 30 次 1 秒观察才失败。
 
 ## Contract 7.778 — 冻结的真因是 `Campaign.IsMainPartyWaiting`，不是窗口激活
 

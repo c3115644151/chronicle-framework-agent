@@ -92,6 +92,17 @@ internal static class AgentHostTownTradeLoop
                     + " partyScreenMode=" + ReadString(initialState["partyScreen"] as JsonObject, "mode"));
             }
 
+            // A StoryMode tutorial can leave the campaign in a Native waiting state where the clock keeps its
+            // mode but no world time passes (contract 7.778). Travelling is impossible there, so say so instead
+            // of watching a move that can never arrive.
+            // Being inside a settlement is a normal Native waiting state: the buy happens there. Only a waiting
+            // campaign with no market and no map travel possible is fatal (contract 7.779).
+            var waitingOnFreeMap = ReadBoolean(initialState["context"] as JsonObject, "campaignMainPartyWaiting") &&
+                                   string.IsNullOrWhiteSpace(ReadString(initialState["location"] as JsonObject, "currentSettlementId")) &&
+                                   string.IsNullOrWhiteSpace(ReadString(initialState["context"] as JsonObject, "menuId"));
+            if (waitingOnFreeMap)
+                throw new AgentHostException("town-trade-campaign-waiting",
+                    "The campaign is Native-waiting with no settlement and no menu (StoryMode tutorial not finished), so no world time and no settlement travel can happen; the bounded buy needs a market or a campaign that is not waiting.");
             moveTargetId = ReadExistingNativeSettlementMoveTarget(currentNative);
             if (moveTargetId is not null)
             {

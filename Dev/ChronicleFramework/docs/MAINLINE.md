@@ -1,3 +1,5 @@
+契约 7.779 事实：城镇买入切片起始即判 `town-trade-campaign-waiting`——`context.campaignMainPartyWaiting=true` 且 `location.currentSettlementId` 与 `context.menuId` 皆空时立刻失败（TestResults/20261129-013040：decisions=1、actions=0），在定居点内的等待态不触发。`context` 新增发布 `campaignMainPartyWaiting`。
+
 契约 7.778 事实（纠正 7.777）：冻结的真因是 `Campaign.IsMainPartyWaiting=true`——离开训练场并答完 tutorial-skip 后 `mainPartyAtSettlement=null`、`mainPartyWaitMembers=false`、`menuId=null`，但等待标志仍为真；此时把模式设为 UnstoppableFastForward 可保持而 `campaignDay` 不动（91077.375），`Campaign.Tick` 仍在跑，`mobilePartyDefaultBehavior=Hold`。对照：同一存档走 EYC 父循环可以真实移动部队（TestResults/20261129-012301，11 决策/18 动作，最终被可见强盗打断）。因此城镇买入切片必须先走完 StoryMode 教程再落盘夹具。诊断动作 `harnessCampaignClockDiagnostics` 只读发布上述事实。
 
 契约 7.777 事实：harness 窗口保持非激活时，引擎不推进战役时间与地图移动——`campaignDay` 恒 91077.375、`advance 0.1` 只前进 0.001 天并退回 Stop、直接把模式设为 StoppableFastForward 可保持但日期不动、Campaign.Tick 每帧仍在跑（20 秒 1000+ 次）、partyIsMoving=false。因此城镇买入切片不能靠“旅行到第二个城镇”取得收据，除非允许窗口激活。另：HarnessWindowGuard.StartRestoring 返回 Thread 对象污染 Agent-Cli load 的 stdout（invalid JSON），已改为 void + `$null =`。

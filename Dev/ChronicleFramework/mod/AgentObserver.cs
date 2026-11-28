@@ -168,6 +168,9 @@ internal static class ChronicleAgentObserver
         json.Append(",\"mainPartyMoving\":").Append(Bool(MobileParty.MainParty?.IsMoving == true));
         json.Append(",\"timeControlModeLockedByCampaign\":").Append(Bool(Campaign.Current?.TimeControlModeLock == true));
         json.Append(",\"engineTickCount\":").Append(ChronicleCampaignBehavior.CampaignTickCount);
+        // The StoryMode tutorial leaves the campaign in a waiting state where Native time control keeps its
+        // mode but no world time passes (contract 7.778); publish it so callers can see the cause directly.
+        json.Append(",\"campaignMainPartyWaiting\":").Append(Bool(Campaign.Current?.IsMainPartyWaiting == true));
         json.Append(",\"engineDeltaTime\":").Append(ChronicleCampaignBehavior.LastCampaignDeltaTime.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
         json.Append(",\"engineCampaignDay\":").Append(double.IsNaN(ChronicleCampaignBehavior.LastCampaignDay) ? "null" : ChronicleCampaignBehavior.LastCampaignDay.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
         json.Append(",\"inquiry\":").Append(nativeInquiryOpen ? ChronicleInquiryAdapter.BuildMapInquiryJson() : "null");
