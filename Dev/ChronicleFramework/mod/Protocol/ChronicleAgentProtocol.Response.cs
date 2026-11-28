@@ -71,6 +71,14 @@ internal sealed partial class ChronicleAgentProtocol
         return string.IsNullOrWhiteSpace(result) ? "unknown" : result;
     }
 
+    // Diagnostics belong in one bounded log line: a full stack must not flood the protocol log.
+    private static string TruncateProtocolError(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return string.Empty;
+        var single = value.Replace('\r', ' ').Replace('\n', ' ');
+        return single.Length <= 700 ? single : single.Substring(0, 700);
+    }
+
     private static void TryCaptureUnexpectedProtocolFailureFrame(string commandId, string action, Exception exception)
     {
         if (_unexpectedProtocolFailureFrameCaptured || exception is InvalidOperationException) return;

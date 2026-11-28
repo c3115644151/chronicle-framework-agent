@@ -1,6 +1,6 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.782
+Contract version: 7.783
 
 ## Contract 7.747 — Host 有界驱动 Mission 会话（首次真机走通遭遇对话）
 
@@ -2312,6 +2312,30 @@ A0/A30/A60: day=91077.375, moving=False, tc=StoppablePlay   （仍然完全不�
 ```
 
 一次变更只推进一个验收层或一个消费者。新 API 先 Probe；行为代码先只读；写入原版状态前必须有基线、回滚和回归测试。
+
+## Contract 7.783 — 酒馆“超时”真因是 state 自己抛 NRE；失败也先把回执写出去
+
+上一轮把 Tavern 进入时的现象记成“原生协议线程不响应”。加了堆栈日志后真因浮出来了。
+
+**证据**（`chronicle-framework.log`，pid 568）：
+
+```
+agent-protocol-error|type=NullReferenceException|rejectionWritten=False
+|stack= at TaleWorlds.CampaignSystem.Conversation.ConversationManager.get_CurrentSentenceText()
+        at ChronicleFramework.ChronicleAgentObserver.BuildMissionObservationJson() (AgentObserver.cs:1015)
+        at ChronicleFramework.ChronicleAgentObserver.BuildSnapshotJson()
+        at ChronicleFramework.ChronicleAgentProtocol.WriteResponse(...)
+```
+
+两件事同时发生：① 酒馆 Mission 的 `ConversationManager` 在说出第一句话之前就存在，此时 `CurrentSentenceText` 抛 NRE，把整个 `state` 响应打掉；② 失败路径**先抓帧再写回执**，抓帧耗时让调用方先超时（`rejectionWritten=False`），于是 Host 只看到 `native-command-timeout`，掩盖了真实原因。
+
+**改动**：
+
+- `mod/AgentObserver.cs`：`CurrentSentenceText` 用 try/catch 单独读取，异常时发布 `sentenceText=null` 与 `conversationReadError=<类型名>`，不再让观察层杀死整条 `state`；
+- `mod/AgentProtocol.cs`：异常时**先写 rejected 回执**（含 `exception.ToString()`），再抓失败帧；日志新增 `rejectionWritten=` 与 700 字符内的 `stack=`，并新增 `agent-protocol-rejection-write-failed` 记录回执写失败；
+- `mod/Protocol/ChronicleAgentProtocol.Response.cs`：新增 `TruncateProtocolError`，保证诊断只占一行有界长度。
+
+**未完成验证**：修复已编译进模组，但这一轮用于复核的 EYC 运行被并行的进程清理打断（`campaign-parent-exited`，`TestResults/20261129-040141`，12 决策），所以“进入酒馆后 state 不再失败”还没有实机收据。下次进酒馆前先确认没有并发清理动作。
 
 ## Contract 7.782 — 战斗相机改为缓动跟随；目标选择改为最小缺口；状态读取超时重试
 

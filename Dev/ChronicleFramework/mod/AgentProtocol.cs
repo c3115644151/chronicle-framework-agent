@@ -169,13 +169,23 @@ internal sealed partial class ChronicleAgentProtocol
         }
         catch (Exception exception)
         {
-            TryCaptureUnexpectedProtocolFailureFrame(currentCommandId, currentAction, exception);
-            ChronicleDiagnostics.Write($"agent-protocol-error|type={exception.GetType().Name}|message={exception.Message}");
+            // Answer first, capture evidence second: a failure-frame capture can take seconds, and the caller
+            // waiting on this mailbox read would time out before the rejection ever landed (contract 7.783).
+            var rejectionWritten = false;
             if (!string.IsNullOrWhiteSpace(currentCommandId))
             {
-                try { WriteResponse(currentCommandId, currentAction ?? "unknown", "rejected", behavior, exception.ToString()); }
-                catch { }
+                try
+                {
+                    WriteResponse(currentCommandId, currentAction ?? "unknown", "rejected", behavior, exception.ToString());
+                    rejectionWritten = true;
+                }
+                catch (Exception responseException)
+                {
+                    ChronicleDiagnostics.Write($"agent-protocol-rejection-write-failed|type={responseException.GetType().Name}|message={responseException.Message}");
+                }
             }
+            ChronicleDiagnostics.Write($"agent-protocol-error|type={exception.GetType().Name}|message={exception.Message}|rejectionWritten={rejectionWritten}|stack={TruncateProtocolError(new System.Diagnostics.StackTrace(exception, true).ToString())}");
+            TryCaptureUnexpectedProtocolFailureFrame(currentCommandId, currentAction, exception);
         }
     }
 }

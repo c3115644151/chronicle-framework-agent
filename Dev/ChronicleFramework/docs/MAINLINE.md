@@ -1,3 +1,5 @@
+契约 7.783 事实：Tavern 场景 `state` 失败的根因是 `ConversationManager.get_CurrentSentenceText()` 在首句出现前抛 NRE，打掉整个 state 响应（pid 568 堆栈，AgentObserver.cs:1015 → BuildSnapshotJson → WriteResponse），且失败路径先抓帧后写回执导致 Host 只见 `native-command-timeout`（rejectionWritten=False）。现已：句子读取单独 try/catch 并发布 conversationReadError、异常时先写 rejected 回执再抓帧、日志加 `rejectionWritten`/`stack`（≤700 字符）。实机复核未完成（复核运行被进程清理打断，TestResults/20261129-040141 campaign-parent-exited）。
+
 契约 7.782 补充事实：战斗相机缓动方案经 Test-AgentBattleMissionFormationProbe -ProbeMainAgentNativeAiHandoff 验证通过（passed=true，cameraFacingYawErrorMaxRadians=0.017、阈值 0.2、alignmentIssue=false、expectedElevation=-0.2）。关键机制：引擎每帧用控制器 LookDirection 重建相机，必须每帧把控制器朝向同步为缓动后的角度，只写 CameraBearing 无效（实测误差 0.72/0.84 弧度）。
 
 契约 7.782 事实：战斗相机每帧缓动（bearing 0.05 弧度/帧、elevation 0.03 弧度/帧），不再写控制器 LookDirection；`NativeThirdPersonBattleCameraElevation=-0.2`、近垂直阈值 `-0.35`。确定性 provider 目标选择改为最小缺口优先。`state` 遇 `native-command-timeout` 重试 4 次/间隔 2 秒（trace `native-state-timeout-retried`）；TestResults/20261129-030056 显示 Tavern 场景加载期间原生协议线程长时间不响应，重试仍会卡住。相机改动未在画面复核。

@@ -1012,7 +1012,16 @@ internal static class ChronicleAgentObserver
             // must see that boundary instead of sending a command Native cannot process.
             json.Append(",\"addressable\":").Append(Bool(missionConversationManager.ConversationAgents != null && missionConversationManager.ConversationAgents.Count > 0));
             json.Append(",\"flowActive\":").Append(Bool(missionConversationManager.IsConversationFlowActive));
-            Property(json, "sentenceText", missionConversationManager.CurrentSentenceText, true);
+            // ConversationManager.get_CurrentSentenceText throws when no sentence is active yet (a Tavern
+            // Mission publishes the manager before its first line); that used to kill the whole state response
+            // and the Host only saw native-command-timeout (contract 7.783).
+            string missionSentenceText = null;
+            string missionConversationReadError = null;
+            try { missionSentenceText = missionConversationManager.CurrentSentenceText; }
+            catch (Exception sentenceException) { missionConversationReadError = sentenceException.GetType().Name; }
+            Property(json, "sentenceText", missionSentenceText, true);
+            if (missionConversationReadError != null)
+                json.Append(",\"conversationReadError\":\"").Append(Escape(missionConversationReadError)).Append('"');
             Property(json, "heroId", missionConversationManager.OneToOneConversationHero?.StringId, true);
             Property(json, "heroName", missionConversationManager.OneToOneConversationHero?.Name?.ToString(), true);
             json.Append(",\"options\":[");
