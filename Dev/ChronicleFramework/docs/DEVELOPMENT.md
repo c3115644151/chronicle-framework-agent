@@ -1,6 +1,6 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.784
+Contract version: 7.785
 
 ## Contract 7.747 — Host 有界驱动 Mission 会话（首次真机走通遭遇对话）
 
@@ -2312,6 +2312,16 @@ A0/A30/A60: day=91077.375, moving=False, tc=StoppablePlay   （仍然完全不�
 ```
 
 一次变更只推进一个验收层或一个消费者。新 API 先 Probe；行为代码先只读；写入原版状态前必须有基线、回滚和回归测试。
+
+## Contract 7.785 — 同伴雇佣线接通；Renown 需要“旅行找敌”，但地图时钟仍未随移动前进
+
+- 确定性 provider 的对话选择改为**雇佣优先**：`main_option_faction_hire` → `player_companion_hire_response_1` → `wanderer_meet_player_response2` → `player_companion_hire_response_2`，全部排在 `player_is_leaving_*` 之前（`harness/Test-AgentDeterministicProvider.ps1` 的 `Choose-ArgValue`，新增 3 条自测）。此前 leave 优先会把每次酒馆对话推回“我现在得走了”，190 步预算耗尽也雇不到人。
+- 真机 TestResults/20261129-045105（确定性 provider、EYC 开局存档）：酒馆会话 `wanderer_meet_player_response2` → `main_option_faction_hire` → `player_companion_hire_response_1` → `missionLeave`，Journal companions 由 0/1 变为 **1/1（met=true）**，是四目标里第一次真正完成的 objective。
+- Renown 路线补上“找敌”这一段（`agenthost/AgentHostBattleSimulationLoop.cs`）：Native 只报告视觉范围内的队伍，所以没有可见敌对队伍时不再直接 no-safe-action，而是 `ChooseHuntSettlementId` 选一个本 run 未搜索过的城镇/村庄并发布 `move`；move 完成后跑 `AgentHostNativeMapMovementMonitor.WaitAsync(monitorVisibleBandits: true)` 被动观察（上限 `MaxHuntWatchWindows = 12` 个 10 秒窗口），一旦出现可见敌对队伍就接回 `pursue`。trace：`native-renown-hunt-travel`、`native-renown-hunt-travel-window`。
+- `agenthost/NativeMailboxClient.cs` 的 BattleSimulation 白名单加入 `move`（`settlementId` 参数校验），否则新目录会被 `native-action-not-in-battle-simulation-scope` 拦下。`--provider-self-test` EXIT=0（含 3 条新契约自测）。
+- **未解决的关键事实**：`move` 回执是 completed，mod 诊断 `agent-map-move-time-control before=Stop after=StoppablePlay mainPartyDefaultBehavior=GoToSettlement mainPartyMoving=False` 证明“地图点击改时间模式”这一步是对的，但 MainParty 仍是 Hold、`campaignDay` 不动（TestResults/20261129-052137：三次旅行各 12 窗口，day 恒 91078.375、tc 恒 Stop），因此本轮 renown 仍停在 20/50。下一次增量必须先解释“为什么 StoppablePlay 下 Campaign 不推进”，再谈战斗次数。
+- 同轮暴露的预算事实（TestResults/20261129-052137）：雇佣 + 招募把 1000 金花到 0、队伍到 20 人（sizeLimit=20），partySize 被 `party-capacity-blocked-until-renown` 挡住，招募子流程又把 133 个决策耗在“没有买得起的志愿者”上。已确认的方向（未实施）：招募在无可负担志愿者时提前返回，父层再按 renown/gold 重排。
+- Harness 预算：`harness/Test-AgentLiveModelLoop.ps1` 的 `-MaxProviderDecisions` 上限 160→800，`harness/Test-AgentHostCampaignLoopEvaluation.ps1` 新增同名参数透传（`TestResults/_tmp/run-deterministic-eyc-long.ps1` 传 600），因为 renown 缺口 30 点、每场约 1.2 点，160 个决策装不下。
 
 ## Contract 7.784 — 观察层不再杀死 state；酒馆会话可走通
 

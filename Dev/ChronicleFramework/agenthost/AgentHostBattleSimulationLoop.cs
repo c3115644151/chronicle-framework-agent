@@ -8,6 +8,10 @@ namespace ChronicleFramework.AgentHost;
 internal static class AgentHostBattleSimulationLoop
 {
     private const int MaxRejectedDecisions = 2;
+    // One Native map-watch window is ten seconds. Renown needs contact with bandits that are
+    // outside visual range, so a travel leg is allowed that many windows before the route
+    // switches to the next settlement instead of ending the objective.
+    private const int MaxHuntWatchWindows = 12;
     private const string ContractId = "native-campaign-battle-simulation-v1";
     private const string WeakPartySurrenderResponseTextId = "LLEffOga";
 
@@ -50,6 +54,7 @@ internal static class AgentHostBattleSimulationLoop
         var requestedTargetId = (string?)null;
         var observedTargets = new JsonArray();
         var mapPartyTargetsQueried = false;
+        var huntSearchedSettlementIds = new HashSet<string>(StringComparer.Ordinal);
         var mapConversationContinuationCount = 0;
         var battleWasStarted = false;
         var nativeBattleMissionRequested = false;
@@ -486,8 +491,11 @@ internal static class AgentHostBattleSimulationLoop
                 }
 
                 var deferredPartyTargetIds = BuildDeferredPartyTargetIds(ledger.Trace, state, observedTargets);
+                var huntSettlementId = string.IsNullOrWhiteSpace(ReadString(state["location"] as JsonObject, "targetSettlementId"))
+                    ? ChooseHuntSettlementId(state, huntSearchedSettlementIds)
+                    : null;
                 var catalog = BuildActionCatalog(state, observedTargets, requestedTargetId, battleWasStarted, mapPartyTargetsQueried,
-                    recoverPlayerCaptivity, deferredPartyTargetIds, rejectedEscapeOptionFingerprint);
+                    recoverPlayerCaptivity, deferredPartyTargetIds, rejectedEscapeOptionFingerprint, huntSettlementId);
                 var partyScreenDoneSuppressed = false;
                 if (parentPartySizeObjectiveUnmet && blockedPartyScreenDoneFingerprint is not null &&
                     string.Equals(blockedPartyScreenDoneFingerprint, currentPartyScreenFingerprint, StringComparison.Ordinal) &&
@@ -841,6 +849,91 @@ internal static class AgentHostBattleSimulationLoop
                         previousReceipt = targetsReceipt;
                     }
                 }
+                if (completed && action == "move" && !string.IsNullOrWhiteSpace(huntSettlementId) &&
+                    string.Equals(ReadString(arguments, "settlementId") ?? ReadString(arguments, "SettlementId"), huntSettlementId, StringComparison.Ordinal))
+                {
+                    huntSearchedSettlementIds.Add(huntSettlementId!);
+                    var huntWatchStartedUtc = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+                    var huntDayBefore = ReadDouble(currentNative, "campaignDay", double.NaN);
+                    var huntTimeBefore = ReadString(currentNative, "timeControlMode");
+                    var huntWindows = 0;
+                    var huntVisibleTargets = new JsonArray();
+                    JsonObject huntWatch = currentNative;
+                    while (huntWindows < MaxHuntWatchWindows)
+                    {
+                        var window = await AgentHostNativeMapMovementMonitor.WaitAsync(
+                            client, client, huntWatch, huntSettlementId,
+                            AgentHostNativeMapMovementMonitor.MaximumWatchWindowSeconds, monitorVisibleBandits: true, elapsed.Token);
+                        huntWindows++;
+                        huntWatch = window.NativeReceipt;
+                        huntVisibleTargets = window.VisibleHostileBanditTargets;
+                        if (window.InterruptedByVisibleHostileBandit || window.VisibleHostileBanditTargets.Count > 0)
+                        {
+                            if (window.InterruptedByVisibleHostileBandit is false)
+                            {
+                                using var paused = await client.PauseForVisibleHostileDecisionAsync(elapsed.Token);
+                                if (ReadString(SafeReceipt("pause", paused.RootElement), "status") == "completed")
+                                {
+                                    using var pausedState = await client.ReadStateAsync(elapsed.Token);
+                                    huntWatch = ParseObject(pausedState.RootElement);
+                                }
+                            }
+                            break;
+                        }
+                        var huntState = huntWatch["state"] as JsonObject;
+                        var huntContext = huntState?["context"] as JsonObject;
+                        var stillTravelling = !string.IsNullOrWhiteSpace(ReadString(huntState?["location"] as JsonObject, "targetSettlementId"));
+                        if (!stillTravelling || !string.Equals(ReadString(huntContext, "gameState"), "MapState", StringComparison.Ordinal)) break;
+                    }
+                    var huntWatchCompletedUtc = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+                    var huntDayAfter = ReadDouble(huntWatch, "campaignDay", double.NaN);
+                    var huntTimeAfter = ReadString(huntWatch, "timeControlMode");
+                    currentNative = huntWatch;
+                    previousReceipt = new JsonObject
+                    {
+                        ["control"] = "native-renown-hunt-travel-window",
+                        ["targetSettlementId"] = huntSettlementId,
+                        ["status"] = "completed",
+                        ["watchWindowCount"] = huntWindows,
+                        ["visibleHostileBanditCount"] = huntVisibleTargets.Count,
+                        ["modelDecisionsDuringWindow"] = 0,
+                        ["clockActionsDuringWindow"] = 0
+                    };
+                    if (huntVisibleTargets.Count > 0)
+                    {
+                        observedTargets = CloneArray(huntVisibleTargets);
+                        mapPartyTargetsQueried = true;
+                    }
+                    AgentHostHarnessProgressTrace.RecordPassiveObservation("native-renown-hunt-travel-window", new JsonObject
+                    {
+                        ["targetSettlementId"] = huntSettlementId,
+                        ["watchWindowCount"] = huntWindows,
+                        ["visibleHostileBanditCount"] = huntVisibleTargets.Count,
+                        ["campaignDayBefore"] = double.IsFinite(huntDayBefore) ? JsonValue.Create(huntDayBefore) : null,
+                        ["campaignDayAfter"] = double.IsFinite(huntDayAfter) ? JsonValue.Create(huntDayAfter) : null,
+                        ["timeControlModeBefore"] = huntTimeBefore,
+                        ["timeControlModeAfter"] = huntTimeAfter,
+                        ["modelDecisionsDuringWindow"] = 0,
+                        ["clockActionsDuringWindow"] = 0
+                    });
+                    ledger.Trace.Add(new JsonObject
+                    {
+                        ["stage"] = "native-renown-hunt-travel",
+                        ["iteration"] = iteration,
+                        ["modelDecisionMade"] = false,
+                        ["targetSettlementId"] = huntSettlementId,
+                        ["watchWindowCount"] = huntWindows,
+                        ["visibleHostileBanditCount"] = huntVisibleTargets.Count,
+                        ["campaignDayBefore"] = double.IsFinite(huntDayBefore) ? JsonValue.Create(huntDayBefore) : null,
+                        ["campaignDayAfter"] = double.IsFinite(huntDayAfter) ? JsonValue.Create(huntDayAfter) : null,
+                        ["timeControlModeBefore"] = huntTimeBefore,
+                        ["timeControlModeAfter"] = huntTimeAfter,
+                        ["clockActionsDuringWindow"] = 0,
+                        ["watchStartedUtc"] = huntWatchStartedUtc,
+                        ["watchCompletedUtc"] = huntWatchCompletedUtc
+                    });
+                    feedback = null;
+                }
                 if (completed || accepted) rejected = 0;
                 else if (++rejected > MaxRejectedDecisions)
                 {
@@ -1006,7 +1099,7 @@ internal static class AgentHostBattleSimulationLoop
 
     internal static JsonArray BuildActionCatalog(JsonObject state, JsonArray observedTargets, string? targetId, bool battleWasStarted,
         bool mapPartyTargetsQueried, bool recoverPlayerCaptivity = false, ISet<string>? deferredPartyTargetIds = null,
-        string? rejectedEscapeOptionFingerprint = null)
+        string? rejectedEscapeOptionFingerprint = null, string? huntSettlementId = null)
     {
         var catalog = new JsonArray();
         var context = state["context"] as JsonObject ?? new JsonObject();
@@ -1197,6 +1290,16 @@ internal static class AgentHostBattleSimulationLoop
                 Add(catalog, "pursue", "PartyId");
             else if (!mapPartyTargetsQueried)
                 Add(catalog, "mapPartyTargets");
+            else if (!string.IsNullOrWhiteSpace(huntSettlementId))
+                // Nothing hostile is in sight. Travel toward the next settlement instead of
+                // ending the Renown route: Native only reports parties inside visual range, so
+                // the bandits this objective needs are found by moving, not by another rescan.
+                catalog.Add(new JsonObject
+                {
+                    ["action"] = "move",
+                    ["arguments"] = new JsonArray("SettlementId"),
+                    ["argumentValues"] = new JsonObject { ["SettlementId"] = new JsonArray(huntSettlementId) }
+                });
             return catalog;
         }
 
@@ -1266,6 +1369,24 @@ internal static class AgentHostBattleSimulationLoop
 
     private static string? BuildPartyScreenFingerprint(JsonObject? state) =>
         state?["partyScreen"] is JsonObject partyScreen ? partyScreen.ToJsonString() : null;
+
+    /// <summary>
+    /// Renown is earned from parties this loop can actually see, and Native reports only parties
+    /// inside current visual range. When nothing hostile is visible the route must still travel,
+    /// so pick the nearest settlement that has not been searched yet in this run.
+    /// </summary>
+    internal static string? ChooseHuntSettlementId(JsonObject state, ISet<string> alreadySearched)
+    {
+        var currentSettlementId = ReadString(state["location"] as JsonObject, "currentSettlementId");
+        var settlements = state["nearbySettlements"] as JsonArray;
+        return settlements?.OfType<JsonObject>()
+            .Where(row => ReadString(row, "type") is "town" or "village")
+            .Where(row => !ReadBoolean(row, "hostile") && !ReadBoolean(row, "underSiege"))
+            .Select(row => ReadString(row, "id"))
+            .FirstOrDefault(id => !string.IsNullOrWhiteSpace(id) &&
+                                  !string.Equals(id, currentSettlementId, StringComparison.Ordinal) &&
+                                  !alreadySearched.Contains(id!));
+    }
 
     internal static JsonArray BuildControlCatalog(JsonObject state, string? targetId, bool battleWasStarted, bool recoverPlayerCaptivity = false)
     {
@@ -1573,7 +1694,26 @@ internal static class AgentHostBattleSimulationLoop
             !TryResolveDecision(trainingFieldLeaveDecision, trainingFieldLeave, new JsonArray(), trainingFieldMenu, new JsonArray(), null, out _, out _, out _, out _))
             throw new AgentHostException("battle-loop-self-test-training-field-menu-not-exitable", "A Native location menu with an encounter-like location ID must expose only its current enabled Leave option before battle target scanning.");
         results.Add(new { scenario = "battle-loop-can-leave-native-training-field-location-menu-without-treating-it-as-hostile", passed = true });
-        var pursue = BuildActionCatalog(mapState, candidates, null, false, true);
+        var huntMap = (JsonObject)mapState.DeepClone();
+        huntMap["nearbySettlements"] = new JsonArray(
+            new JsonObject { ["id"] = "town_hunt_a", ["type"] = "town", ["distance"] = 1.2, ["hostile"] = false, ["underSiege"] = false },
+            new JsonObject { ["id"] = "village_hunt_b", ["type"] = "village", ["distance"] = 2.4, ["hostile"] = false, ["underSiege"] = false });
+        huntMap["location"]!["currentSettlementId"] = null;
+        var huntCatalog = BuildActionCatalog(huntMap, new JsonArray(), null, false, true, huntSettlementId: "town_hunt_a");
+        var huntDecision = new JsonObject { ["action"] = "move", ["arguments"] = new JsonObject { ["SettlementId"] = "town_hunt_a" } };
+        if (huntCatalog.Count != 1 || ReadString(huntCatalog[0] as JsonObject, "action") != "move" ||
+            (huntCatalog[0]?["argumentValues"]?["SettlementId"] as JsonArray)?[0]?.GetValue<string>() != "town_hunt_a" ||
+            !TryResolveDecision(huntDecision, huntCatalog, new JsonArray(), huntMap, new JsonArray(), null, out var huntAction,
+                out var huntArguments, out _, out _) || huntAction != "move" || ReadString(huntArguments, "settlementId") != "town_hunt_a")
+            throw new AgentHostException("battle-loop-self-test-renown-hunt-travel-missing", "With no visible hostile Bandit the Renown route must offer settlement travel toward the next unsearched settlement.");
+        if (BuildActionCatalog(huntMap, new JsonArray(), null, false, true).Count != 0)
+            throw new AgentHostException("battle-loop-self-test-renown-hunt-travel-without-target", "Settlement travel must only be published when the loop chose a search settlement.");
+        var searchedHuntSettlements = new HashSet<string>(StringComparer.Ordinal) { "town_hunt_a" };
+        if (ChooseHuntSettlementId(huntMap, searchedHuntSettlements) != "village_hunt_b" ||
+            ChooseHuntSettlementId(huntMap, new HashSet<string>(StringComparer.Ordinal) { "town_hunt_a", "village_hunt_b" }) is not null)
+            throw new AgentHostException("battle-loop-self-test-renown-hunt-settlement-rotation", "Renown travel must rotate to an unsearched settlement and stop asking once every settlement has been searched.");
+        results.Add(new { scenario = "battle-loop-travels-to-unsearched-settlements-when-no-hostile-bandit-is-in-native-visual-range", passed = true });
+        var pursue = BuildActionCatalog(mapState, candidates, null, false, true, huntSettlementId: "town_hunt_a");
         if (pursue.Count != 1 || ReadString(pursue[0] as JsonObject, "action") != "pursue")
             throw new AgentHostException("battle-loop-self-test-pursue-missing", "Pursuit must only be available after a Native bandit target observation.");
         var deferredMapState = (JsonObject)mapState.DeepClone();

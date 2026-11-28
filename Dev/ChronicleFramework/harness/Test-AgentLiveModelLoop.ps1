@@ -3,7 +3,9 @@
 param(
     [string]$LoadSaveName = 'AgentBridgeLifecycle',
     [string]$CheckpointSaveName,
-    [ValidateRange(1,160)][int]$MaxProviderDecisions = 160,
+    # The ceiling stays a bound, but the Renown objective needs a long grind of Native bandit
+    # fights, so a caller may budget well past the original 160 decisions per continuation.
+    [ValidateRange(1,800)][int]$MaxProviderDecisions = 160,
     [ValidateRange(1,2)][int]$MaxHttpRequestsPerDecision = 1,
     [int]$TimeoutSeconds = 180,
     [ValidateRange(60,86400)][int]$HostMaxElapsedSeconds = 86400,

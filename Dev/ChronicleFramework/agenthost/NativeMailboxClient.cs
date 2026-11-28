@@ -27,7 +27,9 @@ internal sealed class NativeMailboxClient : IAgentHostVillageToolsQuestNativeCli
     };
     private static readonly HashSet<string> BattleSimulationActions = new(StringComparer.Ordinal)
     {
-        "mapPartyTargets", "pursue", "dialogueSelect", "dialogueContinue", "menuSelect", "battleSkip", "battleFinish", "partyTakeAll", "partyLootTransferOne", "partyScreenDone", "inventoryTakeAll", "inventoryDone"
+        // Renown comes from bandits outside visual range, so the bounded battle scope also owns
+        // the settlement travel that brings them into sight.
+        "mapPartyTargets", "move", "pursue", "dialogueSelect", "dialogueContinue", "menuSelect", "battleSkip", "battleFinish", "partyTakeAll", "partyLootTransferOne", "partyScreenDone", "inventoryTakeAll", "inventoryDone"
     };
 
     private readonly string _root;
@@ -850,6 +852,7 @@ internal sealed class NativeMailboxClient : IAgentHostVillageToolsQuestNativeCli
         var valid = action switch
         {
             "mapPartyTargets" or "dialogueContinue" or "battleSkip" or "battleFinish" or "partyScreenDone" or "inventoryTakeAll" or "inventoryDone" => arguments.Count == 0,
+            "move" => HasOnlyKeys(arguments, "settlementId") && HasText(arguments, "settlementId"),
             "pursue" => HasOnlyKeys(arguments, "partyId") && HasText(arguments, "partyId"),
             "dialogueSelect" => HasOnlyKeys(arguments, "optionId") && HasText(arguments, "optionId"),
             "menuSelect" => HasOnlyKeys(arguments, "menuId", "optionId") && HasText(arguments, "menuId") && HasText(arguments, "optionId"),

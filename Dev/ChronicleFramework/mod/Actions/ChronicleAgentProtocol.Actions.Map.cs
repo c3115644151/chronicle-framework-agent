@@ -205,8 +205,17 @@ internal sealed partial class ChronicleAgentProtocol
             throw new InvalidOperationException("Native MapScreen would reject this settlement click because no path exists between the current party face and the settlement marker face");
         if (!settlementVisual.OnMapClick(followModifierUsed: false))
             throw new InvalidOperationException("Native SettlementVisual.OnMapClick declined this settlement target");
+        var timeControlBeforeClick = Campaign.Current.TimeControlMode;
         ApplyMapClickTimeChange(isDoubleClick: false);
-        WriteResponse(commandId, action, "completed", behavior);
+        var timeControlAfterClick = Campaign.Current.TimeControlMode;
+        ChronicleDiagnostics.Write("agent-map-move-time-control before=" + timeControlBeforeClick +
+            " after=" + timeControlAfterClick +
+            " mapDoubleClickBehavior=" + (int)BannerlordConfig.MapDoubleClickBehavior +
+            " mainPartyMoving=" + MobileParty.MainParty.IsMoving +
+            " mainPartyDefaultBehavior=" + MobileParty.MainParty.DefaultBehavior);
+        WriteResponse(commandId, action, "completed", behavior, null,
+            "{\"timeControlBeforeClick\":\"" + timeControlBeforeClick + "\",\"timeControlAfterClick\":\"" + timeControlAfterClick +
+            "\",\"mainPartyMoving\":" + (MobileParty.MainParty.IsMoving ? "true" : "false") + "}");
     }
 
     private void HandleMoveToPoint(ChronicleCampaignBehavior behavior, string commandId, string action, string command)

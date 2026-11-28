@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+﻿#Requires -Version 7.0
 [CmdletBinding()]
 param(
     [ValidateRange(1,3)][int]$Runs = 1,
@@ -14,7 +14,10 @@ param(
     [switch]$BattleSimulationLoop,
     [switch]$BattleAndCaptivityLoop,
     [string]$BattleSourceSaveName = 'AgentBridgeLifecycle',
-    [switch]$FixtureOpponent
+    [switch]$FixtureOpponent,
+    # StoryMode autonomy keeps the MCM decision cap unless the caller budgets a longer
+    # continuation, which the Renown grind through Native bandit fights needs.
+    [ValidateRange(0,800)][int]$MaxProviderDecisions = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -215,7 +218,8 @@ for ($runIndex = 1; $runIndex -le $Runs; $runIndex++) {
             # that one hostile party is visible so a Renown route has an opportunity. The fixture receipt states it.
             $childFixtureSwitch = @()
             if ($FixtureOpponent) { $childFixtureSwitch = @('-FixtureOpponent') }
-            $childOutput = & $HarnessPowerShell -NoProfile -File $liveTest -LoadSaveName $plannerFixtureSaveName $storyModeLoopSwitch -AgentHostRuntime -FrameRate $FrameRate @childFixtureSwitch 2>&1 | Out-String
+            $decisionSwitch = if ($MaxProviderDecisions -gt 0) { @('-MaxProviderDecisions', [string]$MaxProviderDecisions) } else { @() }
+            $childOutput = & $HarnessPowerShell -NoProfile -File $liveTest -LoadSaveName $plannerFixtureSaveName $storyModeLoopSwitch -AgentHostRuntime -FrameRate $FrameRate @childFixtureSwitch @decisionSwitch 2>&1 | Out-String
         }
         elseif ($BattleSimulationLoop -or $BattleAndCaptivityLoop) {
             $battleSaveRoot = [IO.Path]::GetFullPath($saveDirectory).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar

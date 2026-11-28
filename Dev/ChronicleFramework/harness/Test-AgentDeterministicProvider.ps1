@@ -28,6 +28,13 @@ function Choose-ArgValue($action, [string]$name) {
         # route and the only way to advance the EYC Renown objective; prefer it over leave.
         $attack = @($values | Where-Object { [string]$_ -cmatch 'str_order_attack' })
         if ($attack.Count -gt 0 -and (Test-ShouldAttack $script:CurrentObs)) { return $attack[0] }
+        # Companion hiring: the Wanderer greeting only reaches the hire offer through the current
+        # business line, and the quoted price is only accepted through response_1. Every hire step
+        # outranks the park-the-conversation leave line, which otherwise loops interact/leave forever.
+        foreach ($want in @('^main_option_faction_hire$', '^player_companion_hire_response_1$', '^wanderer_meet_player_response2$', '^player_companion_hire_response_2$')) {
+            $step = @($values | Where-Object { [string]$_ -cmatch $want })
+            if ($step.Count -gt 0) { return $step[0] }
+        }
         $safe = @($values | Where-Object { [string]$_ -match '(?i)leave|exit|back|done|finish|decline|reject|refuse|end|离开|结束|拒绝' })
         if ($safe.Count -gt 0) { return $safe[0] }
     }
@@ -273,6 +280,15 @@ if ($SelfTest) {
     }
     T 'mission-conversation-prefers-last-listed' '{"allowedActions":[{"action":"missionConversationSelect","arguments":["OptionId"],"argumentValues":{"OptionId":["adg:1","adg:2"]},"optionTexts":[{"id":"adg:1","text":"好。"},{"id":"adg:2","text":"开始吧。"}]}],"allowedControls":[],"observation":{"state":{}}}' {
         param($d) $d.action -ceq 'missionConversationSelect' -and $d.arguments.OptionId -ceq 'adg:2'
+    }
+    T 'companion-hire-offer-outranks-leave' '{"allowedActions":[{"action":"dialogueSelect","arguments":["OptionId"],"argumentValues":{"OptionId":["player_is_leaving_neutral_or_friendly","main_option_faction_hire"]}}],"allowedControls":[],"observation":{}}' {
+        param($d) $d.action -ceq 'dialogueSelect' -and $d.arguments.OptionId -ceq 'main_option_faction_hire'
+    }
+    T 'companion-quote-accepts-price-over-leave' '{"allowedActions":[{"action":"dialogueSelect","arguments":["OptionId"],"argumentValues":{"OptionId":["player_is_leaving_neutral_or_friendly","player_companion_hire_response_1","player_companion_hire_response_2"]}}],"allowedControls":[],"observation":{}}' {
+        param($d) $d.action -ceq 'dialogueSelect' -and $d.arguments.OptionId -ceq 'player_companion_hire_response_1'
+    }
+    T 'companion-business-line-before-leave' '{"allowedActions":[{"action":"dialogueSelect","arguments":["OptionId"],"argumentValues":{"OptionId":["player_is_leaving_neutral_or_friendly","wanderer_meet_player_response2"]}}],"allowedControls":[],"observation":{}}' {
+        param($d) $d.action -ceq 'dialogueSelect' -and $d.arguments.OptionId -ceq 'wanderer_meet_player_response2'
     }
     T 'legal-tuple-complete' '{"allowedActions":[{"action":"recruit","arguments":["ownerId","troopId","slot","confirmPartySizeWarning"],"argumentValues":{"ownerId":["CharacterObject_1789","CharacterObject_1790"],"troopId":["imperial_recruit"],"slot":[0,1],"confirmPartySizeWarning":[false]},"legalTuples":[{"ownerId":"CharacterObject_1790","troopId":"imperial_recruit","slot":0,"cost":20,"ownerName":"x","confirmPartySizeWarning":false}]}],"allowedControls":[],"observation":{}}' {
         param($d)
