@@ -1,3 +1,5 @@
+契约 7.782 补充事实：战斗相机缓动方案经 Test-AgentBattleMissionFormationProbe -ProbeMainAgentNativeAiHandoff 验证通过（passed=true，cameraFacingYawErrorMaxRadians=0.017、阈值 0.2、alignmentIssue=false、expectedElevation=-0.2）。关键机制：引擎每帧用控制器 LookDirection 重建相机，必须每帧把控制器朝向同步为缓动后的角度，只写 CameraBearing 无效（实测误差 0.72/0.84 弧度）。
+
 契约 7.782 事实：战斗相机每帧缓动（bearing 0.05 弧度/帧、elevation 0.03 弧度/帧），不再写控制器 LookDirection；`NativeThirdPersonBattleCameraElevation=-0.2`、近垂直阈值 `-0.35`。确定性 provider 目标选择改为最小缺口优先。`state` 遇 `native-command-timeout` 重试 4 次/间隔 2 秒（trace `native-state-timeout-retried`）；TestResults/20261129-030056 显示 Tavern 场景加载期间原生协议线程长时间不响应，重试仍会卡住。相机改动未在画面复核。
 
 契约 7.781 事实：`IsStartUpLocationMission` 只把非会话场景的 StartUp 使命视为地点使命（conversation_scene_* 交回 ResolveMissionConversationAsync）；`NextEncounterClearedReplans(current, journalProgressChanged)` 在目标快照有进展时把遭遇打断预算重置为 0。真机 TestResults/20261129-022639：160 决策/177 动作，会话解决，最终 gold-sale-budget-exhausted；objectiveSnapshot gold 1011/2000、partySize 1/25、renown 20/50、companions 0/1，unavailableObjectiveIds 为空。

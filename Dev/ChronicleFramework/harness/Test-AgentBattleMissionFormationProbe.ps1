@@ -851,7 +851,9 @@ try {
             [Math]::Sin([double]$handoffCamera.bearing - [double]$handoffCamera.mainAgentLookDirectionAsAngle),
             [Math]::Cos([double]$handoffCamera.bearing - [double]$handoffCamera.mainAgentLookDirectionAsAngle))
         $expectedHandoffCameraElevation = [double]$cameraBeforeHandoff.elevation
-        if ($cameraBeforeHandoff.firstPerson -eq $false -and $expectedHandoffCameraElevation -lt -0.7) { $expectedHandoffCameraElevation = 0.0 }
+        # The mod lifts a steeply downward handoff camera back to the Native third-person angle (-0.2 rad),
+        # not to 0 rad; the expected value has to mirror that target (contract 7.782).
+        if ($cameraBeforeHandoff.firstPerson -eq $false -and $expectedHandoffCameraElevation -lt -0.35) { $expectedHandoffCameraElevation = -0.2 }
         if ($handoffCamera.firstPerson -ne $cameraBeforeHandoff.firstPerson -or
             [Math]::Abs($cameraInitialFacingErrorRadians) -gt 0.02 -or
             [Math]::Abs([double]$handoffCamera.elevation - $expectedHandoffCameraElevation) -gt 0.01) {

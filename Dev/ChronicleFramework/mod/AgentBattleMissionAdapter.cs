@@ -760,7 +760,18 @@ internal static class ChronicleAgentBattleMissionAdapter
             ? elevation + Math.Min(NativeThirdPersonBattleCameraElevation - elevation, NativeThirdPersonBattleCameraMaxElevationStep)
             : elevation;
         if (shouldTrackBearing)
+        {
             WriteMemberValue(missionScreen, "CameraBearing", WrapNativeCameraAngle(appliedBearing));
+            // The engine rebuilds the camera from the controller look direction on its next frame, so a bearing
+            // written alone is overwritten. Sync the controller only when the gap is still wide; a per-frame
+            // sync at the eased angle is what removes the shake, a per-frame snap to the agent is what caused it.
+            // The engine rebuilds the camera from the controller look direction on its next frame, so the
+            // controller has to move with the camera. The eased angle is what keeps this smooth: it advances at
+            // most one bounded step per frame instead of snapping to the agent heading.
+            var syncController = GetNativeMainAgentController(mission);
+            if (syncController != null)
+                WriteControllerLookDirection(syncController, BuildNativeThirdPersonCameraRotation(WrapNativeCameraAngle(appliedBearing), appliedElevation).f);
+        }
         if (shouldCorrectElevation)
         {
             WriteMemberValue(missionScreen, "CameraElevation", appliedElevation);

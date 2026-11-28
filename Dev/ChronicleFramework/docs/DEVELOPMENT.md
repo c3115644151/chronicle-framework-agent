@@ -2326,7 +2326,9 @@ A0/A30/A60: day=91077.375, moving=False, tc=StoppablePlay   （仍然完全不�
 
 **Host**（`agenthost/NativeMailboxClient.cs`）：`state` 读取遇到 `native-command-timeout` 时最多重试 4 次、每次间隔 2 秒，并记录 `native-state-timeout-retried`。
 
-**未验证/新发现**：相机改动尚未在画面上复核（下一轮需要一次带战斗的截图对比）。重试机制在 Tavern 进入流程里暴露了新的真实问题：`TestResults/20261129-030056` 连续三次 `native-state-timeout-retried` 后卡住，游戏进程仍在高 CPU 运行——说明原生协议线程在 Tavern 场景加载期间长时间不服务命令，需要更长的耐心窗口或加载态的专门等待，而不是提高通用超时。
+**相机验证（已通过）**：`harness/Test-AgentBattleMissionFormationProbe.ps1 -ProbeMainAgentNativeAiHandoff`（`TestResults/_tmp/camera-probe5.log`）现在 `passed: true`，关键数值 `cameraFacingYawErrorMaxRadians=0.017`（阈值 0.2）、`cameraFacingAlignmentIssueDetected=false`、`comparisonValid=true`、`nativeAiHandoffExpectedCameraElevation=-0.2`。两条踩过的弯路记在这里：只写 `CameraBearing` 而不动控制器朝向时相机根本不跟随（误差 0.72→0.84 弧度），因为引擎下一帧会用控制器 `LookDirection` 重建相机；每帧把控制器同步成**缓动后的角度**才是既跟随又平滑的做法。探针的期望仰角也同步改为 `-0.2`（此前写死 0）。
+
+**另一项新发现（未解决）**：重试机制在 Tavern 进入流程里暴露了新的真实问题：`TestResults/20261129-030056` 连续三次 `native-state-timeout-retried` 后卡住，游戏进程仍在高 CPU 运行——说明原生协议线程在 Tavern 场景加载期间长时间不服务命令，需要更长的耐心窗口或加载态的专门等待，而不是提高通用超时。
 
 ## Contract 7.781 — 会话场景的 StartUp 使命交给会话路径；打断预算只在无进展时消耗
 
