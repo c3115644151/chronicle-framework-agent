@@ -1,3 +1,5 @@
+契约 7.781 事实：`IsStartUpLocationMission` 只把非会话场景的 StartUp 使命视为地点使命（conversation_scene_* 交回 ResolveMissionConversationAsync）；`NextEncounterClearedReplans(current, journalProgressChanged)` 在目标快照有进展时把遭遇打断预算重置为 0。真机 TestResults/20261129-022639：160 决策/177 动作，会话解决，最终 gold-sale-budget-exhausted；objectiveSnapshot gold 1011/2000、partySize 1/25、renown 20/50、companions 0/1，unavailableObjectiveIds 为空。
+
 契约 7.780 事实（推翻 7.777/7.779）：城镇买入切片独立跑通——TestResults/20261129-015259 确定性 provider、真机、Passed=True FixtureUnchanged=True ProcessStopped=True，resultKind=town-trade-buy、decisions=11、actions=10、buyActionsExecuted=1；回执 town_ES3/grain/amount=1/25 金、玩家金 1000→975、商人金 47128→47153、市场 59→58、玩家物品 1→2；campaignDay 从 91077.375 自然推进到 91077.604355。切片自带训练场离场与 StoryMode 家庭名/BannerEditor 设置。`Campaign.IsMainPartyWaiting=true` 是部队空闲(Hold)的正常表述，不冻结世界时间；`town-trade-campaign-waiting` 门禁已移除。
 
 契约 7.779 事实：城镇买入切片起始即判 `town-trade-campaign-waiting`——`context.campaignMainPartyWaiting=true` 且 `location.currentSettlementId` 与 `context.menuId` 皆空时立刻失败（TestResults/20261129-013040：decisions=1、actions=0），在定居点内的等待态不触发。`context` 新增发布 `campaignMainPartyWaiting`。

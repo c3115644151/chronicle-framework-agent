@@ -1,6 +1,6 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.780
+Contract version: 7.781
 
 ## Contract 7.747 — Host 有界驱动 Mission 会话（首次真机走通遭遇对话）
 
@@ -2312,6 +2312,16 @@ A0/A30/A60: day=91077.375, moving=False, tc=StoppablePlay   （仍然完全不�
 ```
 
 一次变更只推进一个验收层或一个消费者。新 API 先 Probe；行为代码先只读；写入原版状态前必须有基线、回滚和回归测试。
+
+## Contract 7.781 — 会话场景的 StartUp 使命交给会话路径；打断预算只在无进展时消耗
+
+两次真机 EYC 运行暴露两个父循环判据问题，各修一处。
+
+**① StartUp 会话场景被错误地当成地点菜单。** `IsStartUpLocationMission` 原来把所有 `mode=StartUp` 的使命都排除，起因是 7.751 的 Tavern 地点使命被遭遇入口门抢走。但奇遇对话也是 StartUp（`sceneName=conversation_scene_green_valley`，`nativeConversationReady=false`，`mission.conversation=null`），于是 `TestResults/20261129-020233` 落在 `objective-subflow-failed-parent-gate`（`encounterInterruptionTermination=true`、`freeMap=false`）。现在只有**非会话场景**的 StartUp 使命算地点使命；会话场景交回既有 `ResolveMissionConversationAsync` 路径。
+
+**② 打断重规划预算会吞掉真实进展。** `TestResults/20261129-021316` 里 Gold 目标完成过一次、Captivity 恢复完成过一次，但 12 次“遭遇已清空”重规划把 `MaxEncounterClearedReplans` 耗尽，整轮以 `objective-encounter-interruption-looping` 结束。`NextEncounterClearedReplans(current, journalProgressChanged)` 现在把“目标快照有进展”的重规划重置为 0，只有无进展的打断才消耗预算。
+
+**验证**：Host `--provider-self-test` 通过，0 个失败场景，新增两条场景 `keeps-conversation-scene-startup-missions-out-of-the-location-paths`、`encounter-replan-budget-resets-on-objective-progress`；真机 `TestResults/20261129-022639` 从 59 决策推进到 160 决策（`actionsExecuted=177`），会话被处理（`objective-mission-conversation-resolved`），最终停在 `gold-sale-budget-exhausted`——`objectiveSnapshot` 为 gold 1011/2000、partySize 1/25、renown 20/50、companions 0/1，四个目标全部 implemented 且无 unavailable。
 
 ## Contract 7.780 — 城镇买入切片自己跑通：从 EYC 开局存档到原生买入收据
 

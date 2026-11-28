@@ -198,6 +198,21 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
             IsSafeTavernMissionForCompanionProviderRecovery(activeConversationMission.RootElement))
             throw new AgentHostException("establish-clan-autonomy-companion-provider-mission-leave-policy-failed", "Provider failure may recover with Native Leave only from a friendly Town/Tavern Mission with no active conversation or modal.");
         results.Add(new { scenario = "establish-clan-autonomy-companion-provider-recovery-allows-safe-tavern-leave-but-not-active-conversation", passed = true });
+        using var startUpConversationScene = JsonDocument.Parse(
+            """{"status":"completed","state":{"context":{"gameState":"MissionState","menuId":null},"mission":{"active":true,"missionEnded":false,"mode":"StartUp","sceneName":"conversation_scene_green_valley"}}}""");
+        using var startUpLocationScene = JsonDocument.Parse(
+            """{"status":"completed","state":{"context":{"gameState":"MissionState","menuId":"town"},"mission":{"active":true,"missionEnded":false,"mode":"StartUp","sceneName":"tavern_scene"}}}""");
+        if (IsStartUpLocationMission(startUpConversationScene.RootElement) ||
+            !IsStartUpLocationMission(startUpLocationScene.RootElement))
+            throw new AgentHostException("establish-clan-autonomy-startup-scene-classification-failed",
+                "A StartUp Mission in a conversation scene is an encounter conversation the parent must resolve; a StartUp location scene stays with the location paths.");
+        results.Add(new { scenario = "establish-clan-autonomy-keeps-conversation-scene-startup-missions-out-of-the-location-paths", passed = true });
+        if (NextEncounterClearedReplans(5, journalProgressChanged: true) != 0 ||
+            NextEncounterClearedReplans(5, journalProgressChanged: false) != 6)
+            throw new AgentHostException("establish-clan-autonomy-encounter-replan-budget-failed",
+                "An encounter interruption that moved the objective snapshot must reset the bounded replan budget; only a no-progress interruption may consume it.");
+        results.Add(new { scenario = "establish-clan-autonomy-encounter-replan-budget-resets-on-objective-progress", passed = true });
+
 
         using var townLocationMenu = JsonDocument.Parse("""
             {"status":"completed","state":{"context":{"gameState":"MapState","menuId":"town","encounterActive":true,"encounteredPartyId":"town_ES3","captivity":{"isCaptive":false}},"location":{"currentSettlementId":"town_ES3"}}}
@@ -1646,11 +1661,15 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                     if (IsEncounterInterruptionTermination(termination) && freeMap &&
                         AgentHostEstablishYourClanGoalLoop.HasActiveQuest(failedState.RootElement))
                     {
-                        if (encounterClearedReplans >= MaxEncounterClearedReplans)
+                        // The cap is a no-progress guard: an interruption that still moved the objective
+                        // snapshot forward must not consume it, otherwise a run that keeps gaining ground
+                        // (the Gold leg completing, then a fresh bandit on the next route) stops early.
+                        var replansAfterProgress = NextEncounterClearedReplans(encounterClearedReplans, failedChildJournalProgress);
+                        if (replansAfterProgress >= MaxEncounterClearedReplans)
                             return BuildResult("failed", "objective-encounter-interruption-looping", false,
                                 "The same encounter interruption kept clearing before Native actions could run; the parent stopped instead of spinning.",
                                 "objective-encounter-interruption-looping", journalObjectives, snapshot, differences);
-                        encounterClearedReplans++;
+                        encounterClearedReplans = replansAfterProgress;
                         ledger.Trace.Add(new JsonObject
                         {
                             ["stage"] = "objective-encounter-interruption-already-cleared-replanned",
@@ -2654,6 +2673,10 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
         if (!string.IsNullOrWhiteSpace(ReadString(conversation, "sentenceText"))) return true;
         return (conversation["options"] as JsonArray ?? new JsonArray()).OfType<JsonObject>().Any(option => ReadBoolean(option, "clickable"));
     }
+    // Interruptions that changed the objective snapshot are progress, not a loop; only a no-progress
+    // interruption consumes the bounded replan budget.
+    internal static int NextEncounterClearedReplans(int current, bool journalProgressChanged)
+        => journalProgressChanged ? 0 : current + 1;
     internal static bool IsNativeBattleMissionScene(JsonElement native)
     {
         if (native.ValueKind != JsonValueKind.Object || !native.TryGetProperty("state", out var stateElement) || stateElement.ValueKind != JsonValueKind.Object)
@@ -2671,8 +2694,12 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
         var state = JsonNode.Parse(stateElement.GetRawText())?.AsObject();
         var mission = state?["mission"] as JsonObject;
         // Town/Tavern location Missions enter StartUp and belong to the location paths (leave,
-        // dialogue, trade); the encounter entry gate must not wait on them for a battle mode.
-        return mission is not null && string.Equals(ReadString(mission, "mode"), "StartUp", StringComparison.Ordinal);
+        // dialogue, trade); the encounter entry gate must not wait on them for a battle mode. A Mission
+        // whose scene is a conversation scene is the encounter conversation, not a location screen, and the
+        // parent must resolve its Native options (contract 7.781).
+        if (mission is null || !string.Equals(ReadString(mission, "mode"), "StartUp", StringComparison.Ordinal)) return false;
+        var sceneName = ReadString(mission, "sceneName") ?? string.Empty;
+        return !sceneName.StartsWith("conversation_scene", StringComparison.Ordinal);
     }
     internal static bool IsFreeMapForObjectiveReplan(JsonElement native)
     {
