@@ -62,6 +62,16 @@ internal sealed partial class ChronicleAgentProtocol
     }
 
 
+    private void HandleHarnessCampaignClockDiagnostics(ChronicleCampaignBehavior behavior, string commandId, string action)
+    {
+        var clockMode = Environment.GetEnvironmentVariable("CHRONICLE_HARNESS_MODE");
+        var clockRoot = Environment.GetEnvironmentVariable("CHRONICLE_HARNESS_TEMP");
+        if (!string.Equals(clockMode, "visual-capture", StringComparison.Ordinal) || string.IsNullOrWhiteSpace(clockRoot) || !Directory.Exists(clockRoot))
+            throw new InvalidOperationException("harnessCampaignClockDiagnostics is restricted to a visual Harness run with a Harness temp directory");
+        if (Game.Current?.GameStateManager?.ActiveState is not MapState)
+            throw new InvalidOperationException("harnessCampaignClockDiagnostics requires the Campaign Map state");
+        WriteResponse(commandId, action, "completed", behavior, null, ChronicleCampaignClockDiagnostics.BuildJson());
+    }
     private void HandleHarnessActivateSettlementMenu(ChronicleCampaignBehavior behavior, string commandId, string action, string command)
     {
         var settlementMenuMode = Environment.GetEnvironmentVariable("CHRONICLE_HARNESS_MODE");

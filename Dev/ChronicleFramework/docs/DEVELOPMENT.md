@@ -1,6 +1,6 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.777
+Contract version: 7.778
 
 ## Contract 7.747 — Host 有界驱动 Mission 会话（首次真机走通遭遇对话）
 
@@ -2312,6 +2312,22 @@ A0/A30/A60: day=91077.375, moving=False, tc=StoppablePlay   （仍然完全不�
 ```
 
 一次变更只推进一个验收层或一个消费者。新 API 先 Probe；行为代码先只读；写入原版状态前必须有基线、回滚和回归测试。
+
+## Contract 7.778 — 冻结的真因是 `Campaign.IsMainPartyWaiting`，不是窗口激活
+
+7.777 把“战役时钟不走”归因于非激活窗口，本轮把它测穿并纠正。
+
+**决定性证据**（`TestResults/_tmp/wake-diag.txt`、`probe-wake.log`、`probe-outside-time.log`）：
+
+- 离开训练场、答完 `tutorial-skip-notification` 之后：`mainPartyAtSettlement=null`、`mainPartyWaitMembers=false`、`menuId=null`，但 `Campaign.IsMainPartyWaiting=true`；
+- 同一状态下把 `TimeControlMode` 设为 `UnstoppableFastForward` 并保持（`tc=UnstoppableFastForward` 连续四次采样），`campaignDay` 仍是 91077.375；
+- `Campaign.Tick()` 每帧照跑（`CurrentTickCount` 持续增长），`mobilePartyDefaultBehavior=Hold`。
+
+**对照证据**（`TestResults/20261129-012301-deterministic-eyc`）：同一个存档走 EYC 父循环，11 决策 / 18 动作，能把部队真实移动出去，最后被 `native-visible-hostile-bandit-interrupted-settlement-move` 打断——说明时间推进本身可用；
+
+**结论**：冻结来自 StoryMode 教程那次“跳过”之后的等待态（`Campaign.IsMainPartyWaiting=true`），不是 7.776 的非激活窗口，也不是 Host 的移动/时钟逻辑。城镇买入切片要用这个存档，必须先让战役离开该等待态——最可靠的方式是走 EYC 父循环把教程真正走完，再落盘成夹具存档。
+
+**保留的诊断**：`harnessCampaignClockDiagnostics`（仅 visual-capture + Harness 临时目录）发布 `campaignTimeControlMode`、`isMainPartyWaiting`、`mainPartyAtSettlement`、`mainPartyDefaultBehavior` 与 Campaign 私有 tick/time 字段，用于下次直接看清时钟状态；不做任何私有状态写入。
 
 ## Contract 7.777 — 战役时钟在非激活窗口下不走，买入收据前的事实澄清
 
