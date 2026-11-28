@@ -748,9 +748,11 @@ internal static class ChronicleAgentBattleMissionAdapter
         var shouldCorrectElevation = elevation < NativeThirdPersonBattleCameraNearVerticalThreshold;
         if (!shouldTrackBearing && !shouldCorrectElevation) return;
 
-        // Ease, never snap: the AI agent turns continuously, so a per-frame jump to its heading is read as
-        // shaking. Each frame moves at most one bounded step toward the target, which converges smoothly and
-        // never fights a Native update for the same frame.
+        // Native keeps a player camera bearing fixed while an AI-controlled MainAgent can turn independently.
+        // Track the agent heading after the Native camera update so the camera does not drift to the character's
+        // side or face. Ease, never snap: the AI agent turns continuously, so a per-frame jump to its heading is
+        // read as shaking; each frame moves at most one bounded step toward the target, which converges smoothly
+        // and never fights a Native update for the same frame.
         var appliedBearing = shouldTrackBearing
             ? bearing + Math.Sign(bearingDelta) * Math.Min(Math.Abs(bearingDelta), NativeThirdPersonBattleCameraMaxBearingStep)
             : bearing;

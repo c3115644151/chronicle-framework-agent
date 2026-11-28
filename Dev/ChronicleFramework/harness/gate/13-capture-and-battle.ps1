@@ -133,8 +133,8 @@ if ($harnessScript -notmatch "'BattleMissionNativeAiHandoffProbe' \{ @\('Preflig
     $battleMissionAdapterSource -notmatch 'HumanAIComponent' -or
     $battleMissionAdapterSource -notmatch 'DisableScriptedMovement\(\)' -or
     $battleMissionAdapterSource -notmatch 'ResetNativeThirdPersonBattleCamera' -or
-    $battleMissionAdapterSource -notmatch 'NativeThirdPersonBattleCameraElevation = 0f' -or
-    $battleMissionAdapterSource -notmatch 'NativeThirdPersonBattleCameraNearVerticalThreshold = -0\.7f' -or
+    $battleMissionAdapterSource -notmatch 'NativeThirdPersonBattleCameraElevation = -0\.2f' -or
+    $battleMissionAdapterSource -notmatch 'NativeThirdPersonBattleCameraNearVerticalThreshold = -0\.35f' -or
     $battleMissionAdapterSource -notmatch 'EnforceNativeAiBattleCamera' -or
     $missionInputPatchSource -notmatch 'IsBattleCameraPatchInstalled' -or
     $missionInputPatchSource -notmatch 'MissionScreen.UpdateCamera' -or
@@ -164,6 +164,9 @@ if ($harnessScript -notmatch "'BattleMissionNativeAiHandoffProbe' \{ @\('Preflig
     $battleMissionAdapterSource -notmatch 'Native keeps a player camera bearing fixed' -or
     $battleMissionAdapterSource -notmatch 'Track the agent heading after the' -or
     $battleMissionAdapterSource -notmatch 'NativeThirdPersonBattleCameraBearingFollowThreshold = 0\.02f' -or
+    $battleMissionAdapterSource -notmatch 'NativeThirdPersonBattleCameraMaxBearingStep = 0\.05f' -or
+    $battleMissionAdapterSource -notmatch 'NativeThirdPersonBattleCameraMaxElevationStep = 0\.03f' -or
+    $battleMissionAdapterSource -notmatch 'NativeThirdPersonBattleCameraElevation = -0\.2f' -or
     $battleMissionAdapterSource -notmatch 'RestoreNativeThirdPersonBattleCamera' -or
     $battleMissionAdapterSource -notmatch '_mainAgentAiProbeOriginalCameraBearing' -or
     $battleMissionAdapterSource -notmatch 'RestoreNativeMainAgentAiHandoff') {
