@@ -37,10 +37,73 @@ internal static class ChronicleCampaignClockDiagnostics
         json.Append(",\"mainPartyAtSettlement\":");
         json.Append(mainParty?.CurrentSettlement == null ? "null" : "\"" + mainParty.CurrentSettlement.StringId + "\"");
         json.Append(",\"mainPartyDefaultBehavior\":\"").Append(mainParty?.DefaultBehavior.ToString() ?? "null").Append('"');
+        if (mainParty != null)
+        {
+            // TickMapTime only advances StoppablePlay when ComputeIsWaiting() is false, so dump the
+            // exact inputs of that predicate instead of inferring it from the map clock.
+            json.Append(",\"mainPartyComputeIsWaiting\":").Append(mainParty.ComputeIsWaiting() ? "true" : "false");
+            json.Append(",\"mainPartyPosition\":").Append(Point(mainParty.Position));
+            json.Append(",\"mainPartyMoveTargetPoint\":").Append(Point(mainParty.MoveTargetPoint));
+            json.Append(",\"mainPartyNextTargetPosition\":").Append(Point(mainParty.NextTargetPosition));
+            json.Append(",\"mainPartyMoveTargetPartyId\":").Append(mainParty.MoveTargetParty == null ? "null" : "\"" + mainParty.MoveTargetParty.StringId + "\"");
+            json.Append(",\"mainPartyPartyMoveMode\":\"").Append(mainParty.PartyMoveMode.ToString()).Append('"');
+            json.Append(",\"mainPartyAiDisabled\":").Append(mainParty.Ai?.IsDisabled == true ? "true" : "false");
+        }
         json.Append(",\"campaignFields\":");
         AppendFields(json, campaign.GetType(), campaign);
+        AppendMapStateFields(json);
         json.Append('}');
         return json.ToString();
+    }
+
+    // The campaign clock stops on the map while Mission states keep ticking, so dump the whole
+    // active MapState instead of guessing which of its private flags gates Campaign.Tick.
+    private static void AppendMapStateFields(System.Text.StringBuilder json)
+    {
+        var manager = TaleWorlds.Core.Game.Current?.GameStateManager;
+        var active = manager?.ActiveState;
+        json.Append(",\"activeState\":\"").Append(active?.GetType().Name ?? "null").Append('"');
+        json.Append(",\"activeStateIsActive\":").Append(active?.IsActive == true ? "true" : "false");
+        if (active is not TaleWorlds.CampaignSystem.GameState.MapState mapState)
+        {
+            json.Append(",\"mapStateFields\":null}");
+            return;
+        }
+        json.Append(",\"mapAtMenu\":").Append(mapState.AtMenu ? "true" : "false");
+        json.Append(",\"mapStateFields\":{");
+        var first = true;
+        foreach (var field in typeof(TaleWorlds.CampaignSystem.GameState.MapState)
+                     .GetFields(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
+                     .OrderBy(field => field.Name))
+        {
+            object value;
+            try { value = field.GetValue(mapState); }
+            catch { continue; }
+            if (value is not (null or bool or int or long or float or double or string or Enum)) continue;
+            if (!first) json.Append(',');
+            first = false;
+            json.Append('"').Append(field.Name).Append("\":");
+            AppendValue(json, value);
+        }
+        json.Append('}');
+    }
+
+    private static string Point(CampaignVec2 point) =>
+        "{\"x\":" + point.X.ToString("R", CultureInfo.InvariantCulture) + ",\"y\":" + point.Y.ToString("R", CultureInfo.InvariantCulture) + "}";
+
+    private static void AppendValue(System.Text.StringBuilder json, object value)
+    {
+        switch (value)
+        {
+            case null: json.Append("null"); break;
+            case bool b: json.Append(b ? "true" : "false"); break;
+            case float f: json.Append(f.ToString("R", CultureInfo.InvariantCulture)); break;
+            case double d: json.Append(d.ToString("R", CultureInfo.InvariantCulture)); break;
+            case int i: json.Append(i.ToString(CultureInfo.InvariantCulture)); break;
+            case long l: json.Append(l.ToString(CultureInfo.InvariantCulture)); break;
+            case string s: json.Append('"').Append(s.Replace("\\", "\\\\").Replace("\"", "\\\"")).Append('"'); break;
+            default: json.Append('"').Append(value.ToString()).Append('"'); break;
+        }
     }
 
     private static void AppendWaitMembers(System.Text.StringBuilder json, Campaign campaign)

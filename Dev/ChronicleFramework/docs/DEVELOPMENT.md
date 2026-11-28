@@ -2322,7 +2322,15 @@ A0/A30/A60: day=91077.375, moving=False, tc=StoppablePlay   （仍然完全不�
 - 同一时刻 `campaignTimeControlMode=StoppablePlay` 而 `simplifiedTimeControlMode=Stop`；`isMainPartyWaiting=True`、`mainPartyWaitMembers=False`（`MobileParty._isWaiting` 为 false）、`mainPartyDefaultBehavior=GoToSettlement`、`mainPartyIsMoving=False`；`Campaign` 私有字段只剩 `CurrentTickCount`/`LastTimeControlMode=UnstoppablePlay`，没有明显的 lock 标记（`TimeControlModeLock=False`）。
 - `moveToPoint`（走 `MapState.ProcessTravel`，行为 GoToPoint，回执带 `nativeBehavior=GoToPoint`）与 `move`（走 `SettlementVisual.OnMapClick`）**结果完全相同**：tc 变 StoppablePlay、目标写入 `location.targetPosition`、队伍位置与 `campaignDay` 20 秒不动。因此“点击路径写错了 AI 行为”这一假设被证伪。
 
-结论（写进契约，供下一轮定位）：玩家动作本身只把模式改成 StoppablePlay 并写入目标；真正的门在更上层——一旦存在移动目标，Campaign 的 tick 循环就停住，`IsMainPartyWaiting` 保持 true，simplified 模式因此恒为 Stop。下一步应切到“谁在 tick 循环里提前 return”（`MapState.OnTick` / `Campaign.Tick` 的 pause 条件），不要再改 move/moveToPoint 或时间模式常量。
+结论（写进契约，供下一轮定位）：玩家动作本身只把模式改成 StoppablePlay 并写入目标；真正的门在更上层——tick 循环是否真的调用 `Campaign.RealTick`。下一轮不要再改 move/moveToPoint 或时间模式常量。
+
+### 7.786 补充（反编译证实，修正上一段的猜测）
+
+- `Campaign.IsMainPartyWaiting` 是 `private bool _isMainPartyWaiting`，每帧由 `TickMapTime` 里的 `MobileParty.MainParty.ComputeIsWaiting()` 赋值；`ComputeIsWaiting()` 在“位置等于目标点”或 `DefaultBehavior == Hold` 时返回 true。因此 7.778 把等待标志当成冻结真因是**错的方向**：它只是“队伍此刻原地不动”的表述。
+- `MapState.OnTick` → `OnMapModeTick` 只有在 `Campaign.Current != null && GameStateManager.ActiveState == this` 时才调用 `Campaign.Current.RealTick(dt)`；诊断显示 `activeState=MapState`、`activeStateIsActive=True`、`mapAtMenu=False`、`_battleSimulation=null`、`_menuContext=null`，这些条件全部满足。
+- 真机探针 TestResults/_tmp（`probe-party-waiting.ps1`）在 `move` 前后直接读队伍：move 前 `waiting=True behavior=Hold moveTarget=(463.2,471.2)`；move 后 1 秒与 4 秒都是 `waiting=False behavior=GoToSettlement moveTarget=(472.46,267.85) nextTarget=(480,290)`、`aiDisabled=False`，即**移动指令确实生效、等待标志也确实变 false**，但 `campaignDay` 仍是 91077.375，队伍坐标仍是 (480,290)。
+- 于是剩下的唯一怀疑收敛到“`RealTick` 没有被调用，或它拿到的 `realDt` 为 0”。下一步：在 mod 里给 `RealTick` 路径加一次性计数（`CampaignEvents.TickEvent` 的 `engineTickCount` 在 state 里尚未取到，需要先确认发布位置），用“tick 是否增长”把这两种情况分开。
+
 
 ## Contract 7.785 — 同伴雇佣线接通；Renown 需要“旅行找敌”，但地图时钟仍未随移动前进
 
