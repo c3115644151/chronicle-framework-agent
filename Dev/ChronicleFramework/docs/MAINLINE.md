@@ -1,3 +1,5 @@
+契约 7.793 事实：面板把 Host 英文阶段翻译成中文（`DescribePhase`）、"这一步"渲染成动作+参数（`DescribeDecision`）、正文改用 400 字符上限并自动换行、卡片 600→760；记忆新增 `verified` 判据（`termination.goalVerified` 或 reason 以 `-verified` 结尾），`Aggregate` 分开统计 completed 与 verified；`Test-AgentHostCampaignLoopEvaluation.ps1` 补 `-TownTradeFromStoryMode` 验收分支（原先落在 arrival 判定里，要求 move+自然时间推进，与该切片"交易瞬间不动时钟"的设计互斥，永远不可能 Passed）。
+
 契约 7.792 事实：`agenthost/AgentHostExperience.cs` 落地经验记忆第一层——`agent-experience.jsonl` 只写"真的执行过原生动作"的子流程（`actionsExecuted > 0`），`situationKey = objective|gameState|menu` 且容忍三种状态形状；`Aggregate`/`BuildPlannerLines` 输出 600 字符预算内的聚合句；根目录优先级 `CHRONICLE_EXPERIENCE_ROOT` > `CHRONICLE_HARNESS_TEMP` > 持久 AgentRuns。记录点在 harness 门禁之前（交互轮也记忆），规划器请求新增 `observation.state.pastExperience`。真机证据 TestResults/20261130-033954 里生成 `townTrade|completed|actions=10|decisions=11` 的一行。
 
 契约 7.791 事实：mod 构建此前只输出 DLL，`module/**` 从未同步到游戏模块目录，所以改 `GUI/Prefabs/ChronicleAgentStatus.xml` 对真机零效果；csproj 新增 `SyncChronicleModuleResources`（AfterTargets=Build，SkipUnchangedFiles）后 prefab 才真正生效。面板正文改单文本卡片（600 宽、行距 9、标签固定缩进），并删掉金币/队伍/战役日这类原生 UI 已显示的信息。

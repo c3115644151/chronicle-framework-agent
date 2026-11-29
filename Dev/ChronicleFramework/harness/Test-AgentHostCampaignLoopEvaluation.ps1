@@ -447,6 +447,30 @@ for ($runIndex = 1; $runIndex -le $Runs; $runIndex++) {
         )
         if (-not $passed -and -not $failure) { $failure = 'One or more Native existing-Captivity recovery, explicit time, objective replan, source integrity, visual or cleanup assertions failed.' }
     }
+    elseif ($TownTradeFromStoryMode) {
+        # The town-trade slice is a purchase slice, not a travel slice: it starts inside the settlement, must
+        # settle one Native buy receipt and must leave the clock untouched. The generic arrival assertions
+        # (move plus natural day advance) belong to the arrival slice and can never pass here.
+        $townVerification = $trace.TownTradeVerification
+        $passed = (
+            $childExitCode -eq 0 -and $liveResult -and [bool]$liveResult.Passed -and
+            [bool]$liveResult.FixtureUnchanged -and [bool]$liveResult.ProcessStopped -and
+            [string]$trace.ModelConfigurationSource -ceq 'harness-mcm-profile-fixture' -and
+            [string]$trace.AcceptanceSlice -ceq 'Real-model Native bounded town market purchase verified by Native buy receipt' -and
+            [bool]$trace.TownTradeVerified -and [bool]$townVerification.passed -and
+            [bool]$trace.ProviderStoppedAfterGoalAction -and
+            [int]$trace.Decisions -ge 3 -and [int]$trace.Decisions -le 30 -and
+            [int]$townVerification.purchasedAmount -ge 1 -and
+            [int]$townVerification.commitCount -eq 1 -and
+            [int]$townVerification.marketEntryCount -eq 1 -and
+            [int]$townVerification.draftCount -eq 1 -and
+            [bool]$trace.QueryThenNativeMoveVerified -and
+            [bool]$trace.SourceTrackedTreeClean -and [string]$trace.SourceCommit -eq (git.exe -C $PSScriptRoot rev-parse HEAD).Trim() -and
+            [bool]$liveResult.VisualEvidencePassed -and [double]$liveResult.Capture.FrameCoverageRatio -ge 0.9 -and
+            [bool]$liveResult.Capture.VideoRemovedAfterEvidence -and $noGameProcesses -and $noSessionFile
+        )
+        if (-not $passed -and -not $failure) { $failure = 'One or more Native town purchase, Native buy receipt, no-clock, source, visual, or cleanup assertions failed.' }
+    }
     elseif ($EstablishYourClanAutonomyLoop) {
         $autonomyVerification = $trace.EstablishYourClanAutonomyVerification
         $autonomyRoutes = @($trace.ProviderRouteHistory)

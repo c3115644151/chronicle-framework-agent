@@ -65,7 +65,11 @@ internal static class AgentHostExperience
             ["actionsExecuted"] = actions,
             ["decisions"] = ReadInt(payload, "decisions", 0),
             ["renownDelta"] = ReadDouble(payload, "renownDelta"),
-            ["situationKey"] = BuildSituationKey(objectiveId!, ReadString(context, "gameState"), ReadString(context, "menuId"))
+            ["situationKey"] = BuildSituationKey(objectiveId!, ReadString(context, "gameState"), ReadString(context, "menuId")),
+            // Voyager's rule: only a self-verified outcome is a capability. A route that merely ran without a
+            // Native error is stored, but it is not counted as a success.
+            ["verified"] = ReadBoolean(payload["termination"] as JsonObject, "goalVerified") ||
+                           (ReadString(payload["termination"] as JsonObject, "reason")?.EndsWith("-verified", StringComparison.Ordinal) ?? false)
         };
         return entry;
     }
@@ -120,7 +124,7 @@ internal static class AgentHostExperience
 
     internal static JsonArray Aggregate(IEnumerable<JsonObject> entries)
     {
-        var groups = new Dictionary<string, (int Attempts, int Completed, int Interrupted, int Failed, int Decisions, string? LastFailure, string? LastStatus)>(StringComparer.Ordinal);
+        var groups = new Dictionary<string, (int Attempts, int Completed, int Verified, int Interrupted, int Failed, int Decisions, string? LastFailure, string? LastStatus)>(StringComparer.Ordinal);
         foreach (var entry in entries)
         {
             var objectiveId = ReadString(entry, "objectiveId");
@@ -129,11 +133,12 @@ internal static class AgentHostExperience
             groups.TryGetValue(objectiveId!, out var current);
             var attempts = current.Attempts + 1;
             var completed = current.Completed + (status == "completed" ? 1 : 0);
+            var verified = current.Verified + (status == "completed" && ReadBoolean(entry, "verified") ? 1 : 0);
             var interrupted = current.Interrupted + (status == "interrupted" ? 1 : 0);
             var failed = current.Failed + (status == "failed" ? 1 : 0);
             var decisions = current.Decisions + ReadInt(entry, "decisions", 0);
             var lastFailure = status == "failed" ? ReadString(entry, "failureCode") ?? ReadString(entry, "termination") : current.LastFailure;
-            groups[objectiveId!] = (attempts, completed, interrupted, failed, decisions, lastFailure, status);
+            groups[objectiveId!] = (attempts, completed, verified, interrupted, failed, decisions, lastFailure, status);
         }
         var rows = new JsonArray();
         foreach (var pair in groups.OrderBy(key => key.Key, StringComparer.Ordinal))
@@ -143,6 +148,7 @@ internal static class AgentHostExperience
                 ["objectiveId"] = pair.Key,
                 ["attempts"] = pair.Value.Attempts,
                 ["completed"] = pair.Value.Completed,
+                ["verified"] = pair.Value.Verified,
                 ["interrupted"] = pair.Value.Interrupted,
                 ["failed"] = pair.Value.Failed,
                 ["averageDecisions"] = pair.Value.Attempts == 0 ? 0 : pair.Value.Decisions / pair.Value.Attempts,
@@ -188,6 +194,12 @@ internal static class AgentHostExperience
     {
         if (node is null) return fallback;
         return node[name] is JsonValue value && value.TryGetValue<int>(out var number) ? number : fallback;
+    }
+
+    private static bool ReadBoolean(JsonObject? node, string name)
+    {
+        if (node is null) return false;
+        return node[name] is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
     }
 
     private static double ReadDouble(JsonObject? node, string name)

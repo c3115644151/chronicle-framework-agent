@@ -1,6 +1,6 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.792
+Contract version: 7.793
 
 ## Contract 7.747 — Host 有界驱动 Mission 会话（首次真机走通遭遇对话）
 
@@ -2312,6 +2312,26 @@ A0/A30/A60: day=91077.375, moving=False, tc=StoppablePlay   （仍然完全不�
 ```
 
 一次变更只推进一个验收层或一个消费者。新 API 先 Probe；行为代码先只读；写入原版状态前必须有基线、回滚和回归测试。
+
+## Contract 7.793 — 面板说人话；记忆只把"自验证成功"当能力；城镇交易切片有了自己的验收分支
+
+三件事，都对着实测证据：
+
+1. **面板可读性**（玩家反馈"全是英文、文本被压得很短"）：
+   - `AgentStatusPanel` 新增 `DescribePhase`：把 Host 的英文阶段标识翻成中文（`执行一个原生动作` / `已暂停 · 等你交还控制` / `读取游戏状态` …），未知文本原样显示而不是被丢掉；
+   - 新增 `DescribeDecision`：把"这一步"渲染成 `动作 · 参数=值`（兼容 snapshot 里决策是对象或 JSON 字符串两种形态）；
+   - 正文不再用 40~42 字符硬截断，改用 `Full()`（上限 400 字符，超出才省略）并让 widget 自动换行；卡片宽度 600→760。真机抓帧：`TestResults/_tmp/panel-look/crop13.png`。
+
+2. **记忆的 verified 判据**（对照 Voyager 的"自验证才入库"）：
+   - `AgentHostExperience` 每条经验新增 `verified`：`termination.goalVerified === true` 或 reason 以 `-verified` 结尾；
+   - `Aggregate` 输出 `completed` 与 `verified` 两个数——"跑完"与"被验证成功"分开统计，避免把 `no-safe-action` 这类结果当资产。
+
+3. **城镇交易切片的验收分支**（此前永远过不了）：
+   - `Test-AgentHostCampaignLoopEvaluation.ps1` 原先没有 `-TownTradeFromStoryMode` 分支，落在通用"movement arrival"判定里，要求 `move + 自然时间推进`；而交易切片原本就从城内起步、且要求交易瞬间不动时钟（`campaignDayBefore == campaignDayAfter`）。两者互相矛盾，因此该切片**无论跑得多好都不可能 Passed**。
+   - 新增分支断言：`AcceptanceSlice` 为该切片文本、`TownTradeVerified` 与 `TownTradeVerification.passed`、`purchasedAmount >= 1`、`commitCount/marketEntryCount/draftCount == 1`、决策数 3~30、无时钟动作、source/visual/cleanup 同其他切片。
+   - 该分支已被真机触发（失败信息来自新分支，不再是"natural-time"），剩余差异在 `QueryThenNativeMoveVerified` 等具体字段上，下一轮收口。
+
+对照研究结论写入 `docs/DESIGN.md` §13（Cradle / BALROG / Voyager 三条一手材料 → 我们已实测的四条判据变化）。
 
 ## Contract 7.792 — 经验记忆第一层：真的跑过的路线才写，规划器读聚合结果
 

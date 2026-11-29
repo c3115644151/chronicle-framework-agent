@@ -190,17 +190,66 @@ internal static class ChronicleAgentStatusPanel
     internal static string BuildNormalBody(JObject root)
     {
         var progress = Object(root, "progress");
+        var debug = Object(root, "debug");
         var lines = new List<string>
         {
-            "正在做   " + Trim(Fallback(Text(root, "phase")), 40),
+            "正在做   " + DescribePhase(Text(root, "phase")),
             "",
-            "理由     " + Trim(Text(root, "thinking"), 42),
+            "这一步   " + DescribeDecision(debug?["decision"]),
             "",
-            "目标     " + Trim(Text(progress, "focus"), 42),
+            "理由     " + Full(Text(root, "thinking")),
+            "",
+            "目标     " + Full(Text(progress, "focus")),
             "",
             "F6 详细 · F 隐藏 · K 收回控制 · F9 结束"
         };
         return string.Join(Environment.NewLine, lines);
+    }
+
+    // The Host reports its phase as an English identifier. The panel is for the player, so the known
+    // phases get a stable Chinese label and anything unknown keeps its raw text instead of being dropped.
+    private static string DescribePhase(string? phase)
+    {
+        if (string.IsNullOrWhiteSpace(phase)) return "等待下一步决策";
+        var text = phase!.Trim();
+        if (text.IndexOf("waiting for the player", StringComparison.OrdinalIgnoreCase) >= 0) return "已暂停 · 等你交还控制";
+        if (text.IndexOf("resuming", StringComparison.OrdinalIgnoreCase) >= 0) return "继续决策";
+        if (text.IndexOf("native action", StringComparison.OrdinalIgnoreCase) >= 0) return "执行一个原生动作";
+        if (text.IndexOf("provider", StringComparison.OrdinalIgnoreCase) >= 0) return "等待模型返回";
+        if (text.IndexOf("observation", StringComparison.OrdinalIgnoreCase) >= 0) return "读取游戏状态";
+        return text;
+    }
+
+    private static string DescribeDecision(JToken? decision)
+    {
+        // The snapshot may carry the decision as an object or as a JSON string; both must read the same.
+        if (decision is JValue text && text.Type == JTokenType.String)
+            decision = ParseDecisionString(text.Value<string>());
+        if (decision is not JObject node) return "—";
+        var action = Text(node, "action") ?? "—";
+        var arguments = node["arguments"] as JObject;
+        if (arguments is null || arguments.Count == 0) return action;
+        var parts = new List<string>();
+        foreach (var pair in arguments)
+        {
+            var value = pair.Value?.ToString(Newtonsoft.Json.Formatting.None)?.Trim('"');
+            if (!string.IsNullOrWhiteSpace(value)) parts.Add(pair.Key + "=" + value);
+        }
+        return parts.Count == 0 ? action : action + " · " + string.Join(" ", parts);
+    }
+
+    private static JToken? ParseDecisionString(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        try { return JToken.Parse(raw!); } catch { return null; }
+    }
+
+    // Long text is wrapped by the widget, not cut: a truncated reason is worse than a taller card.
+    private static string Full(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "—";
+        var trimmed = value!.Trim();
+        return trimmed.Length <= 400 ? trimmed : trimmed.Substring(0, 400) + "…";
     }
 
     internal static string BuildDetailedBody(JObject root)
@@ -210,15 +259,15 @@ internal static class ChronicleAgentStatusPanel
         var debug = Object(root, "debug");
         var lines = new List<string>
         {
-            "阶段   " + Trim(Fallback(Text(root, "phase")), 40),
+            "阶段   " + DescribePhase(Text(root, "phase")),
             "原生   " + Fallback(Text(progress, "gameState")) + MenuLabel(Text(progress, "menuId")) + HoldSuffix(Text(root, "holdReason")),
             "",
-            "模型   " + Trim(Fallback(Text(root, "modelId")), 32),
+            "模型   " + Full(Text(root, "modelId")),
             "Token  " + Raw(budget, "promptTokens") + " + " + Raw(budget, "completionTokens"),
             "动作   " + Raw(budget, "allowedActionCount") + " / 控制 " + Raw(budget, "allowedControlCount"),
             "失败码 " + Fallback(Text(root, "failureCode")) + AttentionSuffix(Text(root, "attention")),
             "",
-            "决策   " + Trim(debug?["decision"]?.ToString(Newtonsoft.Json.Formatting.None), 52),
+            "决策   " + DescribeDecision(debug?["decision"]),
             "",
             "F6 简洁 · F 隐藏 · K 收回控制 · F9 结束"
         };

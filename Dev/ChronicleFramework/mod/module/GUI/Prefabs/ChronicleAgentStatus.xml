@@ -1,8 +1,8 @@
-<Prefab>
+﻿<Prefab>
   <Window>
     <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent">
       <Children>
-        <BrushWidget WidthSizePolicy="Fixed" HeightSizePolicy="CoverChildren" SuggestedWidth="600"
+        <BrushWidget WidthSizePolicy="Fixed" HeightSizePolicy="CoverChildren" SuggestedWidth="760"
                      HorizontalAlignment="Right" VerticalAlignment="Top" MarginRight="26" MarginTop="140"
                      Brush="ChronicleAgentStatus.Card" IsVisible="@IsVisible">
           <Children>
