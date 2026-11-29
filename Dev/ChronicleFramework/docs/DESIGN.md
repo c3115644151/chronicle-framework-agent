@@ -383,6 +383,41 @@ EYC/Autonomy 的 BattleSimulation 调用点都带 `recoverPlayerCaptivity: true`
 | L 运行时 | Observer、协议、Harness 基础设施 | 百科、本地化、玩家可见诊断界面 |
 
 阶段②按"真实玩家入口 → 原版副作用 → 时间行为 → handler 与直接 API 差别"逐个核实后再实现，不为凑覆盖面添加没有玩家 affordance 的动词。每个新增交互沿用现有独立 profile + 有界 loop + 自测 + 真机/零模型收据的交付形态。
+## 12. 记忆：让 Agent 的经验沉淀成下一次的判断依据（用户 2026-11-29 提出）
+
+问题不是"跑得不够多"，而是"跑完什么都不剩"：每轮 EYC 长跑都从零开始，同一个坑（城门打转、可见土匪不追、容量卡声望）要重新踩一遍才发现。目标是把"跑过一局"变成"变强一点"，而不是把同一条循环重跑无数次。
+
+### 12.1 借鉴的成熟形态（不闭门造车）
+
+- **Letta / MemGPT**：分层记忆 + 按需换页（核心记忆常驻、归档记忆检索），关键是"写入门槛"和"换页预算"。
+- **mem0**：LLM 抽取事实 + 增删改三类写操作，解决"同一条经验反复写入/过期不删"。
+- **Zep / Graphiti**：时间知识图谱，episode → entity → fact，天然带"这条事实在哪一天成立"。
+- **Reflexion / Generative Agents**：经验流 + 反思 + 检索打分（recency / importance / relevance）。
+- **Voyager**：可验证的技能库——只有被自己验证过的行为才进库。
+
+本项目用不上其中任何一套的完整实现（游戏侧是 C# Host + 本地 provider，没有向量数据库；也不能引入常驻服务），但可以照抄它们的**结构**，而不是照抄代码。
+
+### 12.2 本项目的四层记忆（先落地前两层）
+
+1. **Episode（已有）**：`AgentHostProgress.jsonl` 的决策/动作/回执/目标快照，是原始事实层，不改。
+2. **Experience（本次新增）**：每条"处境 → 动作 → 结果"压成一行：`situationKey = objective|gameState|menuBucket|topTargetType|partyBucket|goldBucket`，动作名 + 参数摘要，结果（`completed/rejected/failed` 与目标增量、决策数、游戏日代价）。写入门槛：动作**真的执行过**且拿到回执才写。
+3. **Lesson（聚合，非 LLM 生成）**：按 `situationKey` 聚合出成功率、平均决策代价、最近一次失败原因。v1 只做数值型事实，避免编造；文字版教训留到 v2（由 provider 写、带 provenance 与置信度）。
+4. **Retrieval + Reflection**：决策前按 `objective + 当前 situationKey` 取 top-K（先做精确键 + 最近的相似键，不上 embedding），塞进提示的固定段 "Past experience (your own, earlier runs)"，硬性 token 预算 600；每个子流程结束后做一次聚合（零模型调用）。
+
+### 12.3 为什么先做"数值聚合"而不是"LLM 写总结"
+
+确定性 provider 不看提示，LLM 写的教训无法在自跑里验证；数值聚合可以用断言验证（同 key 的成功率、代价、失败原因必须与 episode 一致），且不会把幻觉写进长期记忆。等接线稳定、有真实模型跑通，再加 LLM 抽取（mem0 式的 add/update/delete）。
+
+### 12.4 增量与验收
+
+1. `experience` 表 + 记录器 + 自测（写入门槛：无回执不写；同 key 覆盖/追加规则）——验收：Host 自测断言行数、字段、聚合结果。
+2. 检索 + 提示段 + 预算裁剪——验收：零模型运行里断言提示包含检索到的 lesson、长度不超预算。
+3. A/B：同一夹具、同一确定性 provider，memory off vs on，比较到达首次卖出/首场胜利的决策数；差异写进 MAINLINE，不夸大（确定性 provider 不看提示时，A/B 只能证明"提示变了"，不能证明"变强了"，这点必须写清楚）。
+4. v2：真实模型 + LLM 抽取教训（带 provenance、可撤销）。
+
+不做：跨存档/跨玩家的云记忆；把 JSONL 当数据库；无证据的"教训"直接进提示。
+
+
 ## 10. 明确不做
 
 - **不把动作广度当 KPI**：动作目录有多少条不是体验，四条判据才是；但阶段②的"全量交互触及"是明确的产品范围目标（§9.9），两者不矛盾——前者反对用目录条数冒充体验，后者要求每个触及的动作都有真实入口与判据。
