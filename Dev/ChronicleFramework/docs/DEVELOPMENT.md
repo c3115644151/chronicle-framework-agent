@@ -1,6 +1,6 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.788
+Contract version: 7.789
 
 ## Contract 7.747 — Host 有界驱动 Mission 会话（首次真机走通遭遇对话）
 
@@ -2312,6 +2312,35 @@ A0/A30/A60: day=91077.375, moving=False, tc=StoppablePlay   （仍然完全不�
 ```
 
 一次变更只推进一个验收层或一个消费者。新 API 先 Probe；行为代码先只读；写入原版状态前必须有基线、回滚和回归测试。
+
+## Contract 7.789 — Renown 狩猎选点改为状态化（距离门槛 + 排除刚离开的城）
+
+7.788 的"全搜过后清空重扫"只解决了"搜完就停"，没有解决"目标就在脚下"。600 决策长跑里 renown 腿每次子流程只走 4 个动作就结束：
+
+- `menuSelect{town_leave}` → `move{SettlementId: town_EW2}` → 立刻又回到 town_EW2 的城门口菜单，`campaignDay` 恒 91078.375、`partyIsMoving=false`。
+
+原因是 `ChooseHuntSettlementId` 只排除 `location.currentSettlementId`：离开城镇之后该字段变成 null，于是"最近的定居点"又是刚离开的那一座城，distance≈0，移动等于原地重新进城。
+
+改动（`agenthost/AgentHostBattleSimulationLoop.cs`）：
+
+- 新增 `MinimumHuntTravelDistance = 3d`，`ChooseHuntSettlementId(state, alreadySearched, excludeSettlementId = null)` 跳过 `distance < 3` 的定居点；
+- 子流程记录 `lastHuntSettlementId`，下一个狩猎目标不再选它；
+- 自测 `battle-loop-self-test-renown-hunt-settlement-rotation` 覆盖三种情况：距离门槛（`town_underfoot` distance 0.3 不可选）、排除刚离开的城、全搜过后重扫仍不会回到原城。
+
+边界：这两条只是"不要再选脚下那座城"，不改变"能否打到战斗"——狩猎仍需要路上遇到可见敌对队伍，胜场声望增量见 7.788 补充（一场 +2.164）。
+
+### 7.789 补充：bandit 只在视觉范围内出现时，父循环先追再打
+
+200 决策长跑 TestResults/20261129-184528 的教训：partySize 子流程被 `native-visible-hostile-bandit-interrupted-settlement-move` 打断后，父循环只重规划，下一轮子流程又对同一支 bandit 发 `move` → 监视器再暂停 → 再打断，198 个事件里 8 条腿只有 4~36 个动作，整轮预算被吃光，一场战斗都没打成。
+
+根因：这类 bandit 只进了 Native 视觉范围，**没有遭遇**，而父循环当时唯一的战斗路由 `ShouldRouteToBattleSimulation` 要求"当前活跃的敌对 bandit 遭遇"，于是永不匹配。
+
+改动（`agenthost/AgentHostEstablishYourClanAutonomyLoop.cs`）：
+
+- 新增 `HasVisibleHostileBandit(JsonElement)`：只认 `state.nearbyParties` 里 `hostile=true` 且 `type=bandit` 的行；
+- 在遭遇路由之前新增分支：子流程失败码等于监视器码、存在可见敌对 bandit、且 `banditPursuitSimulationCount < MaxBanditPursuitSimulations(6)` 时，用同一份 `BuildCurrentBattleInterruptionRequestAsync` 请求跑 `AgentHostBattleSimulationLoop`（`recoverPlayerCaptivity: true`），记录 `incidentBanditPursuitSimulation` 子流程；完成则 `continue` 重规划，未完成落到既有路由，不重放子流程动作；
+- 自测 `establish-clan-autonomy-visible-bandit-pursuit-classification-failed` 覆盖四种输入（暂停中的敌对 bandit、中立队伍、非对象载荷、真实遭遇），并新增场景 `establish-clan-autonomy-recognizes-a-visible-hostile-bandit-that-has-no-encounter-yet`；
+- `agenthost/NativeMailboxClient.cs` 的 battle simulation 作用域补 `mapSettlementTargets`（零参数）与 `move` 合法样例，因为远距离狩猎目标要用它取全集；真机 TestResults/20261129-191128 的 renown 腿正因该动作不在作用域而 `battle-simulation-loop-failed` / `native-action-not-in-battle-simulation-scope`（3 个动作就结束）。
 
 ## Contract 7.788 — Renown 路线能在同一次运行里连续旅行；进度日志开始记录战斗声望窗口
 

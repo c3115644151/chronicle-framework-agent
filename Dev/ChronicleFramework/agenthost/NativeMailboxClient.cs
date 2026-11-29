@@ -29,7 +29,7 @@ internal sealed class NativeMailboxClient : IAgentHostVillageToolsQuestNativeCli
     {
         // Renown comes from bandits outside visual range, so the bounded battle scope also owns
         // the settlement travel that brings them into sight.
-        "mapPartyTargets", "move", "pursue", "dialogueSelect", "dialogueContinue", "menuSelect", "battleSkip", "battleFinish", "partyTakeAll", "partyLootTransferOne", "partyScreenDone", "inventoryTakeAll", "inventoryDone"
+        "mapPartyTargets", "mapSettlementTargets", "move", "pursue", "dialogueSelect", "dialogueContinue", "menuSelect", "battleSkip", "battleFinish", "partyTakeAll", "partyLootTransferOne", "partyScreenDone", "inventoryTakeAll", "inventoryDone"
     };
 
     private readonly string _root;
@@ -851,7 +851,7 @@ internal sealed class NativeMailboxClient : IAgentHostVillageToolsQuestNativeCli
 
         var valid = action switch
         {
-            "mapPartyTargets" or "dialogueContinue" or "battleSkip" or "battleFinish" or "partyScreenDone" or "inventoryTakeAll" or "inventoryDone" => arguments.Count == 0,
+            "mapPartyTargets" or "mapSettlementTargets" or "dialogueContinue" or "battleSkip" or "battleFinish" or "partyScreenDone" or "inventoryTakeAll" or "inventoryDone" => arguments.Count == 0,
             "move" => HasOnlyKeys(arguments, "settlementId") && HasText(arguments, "settlementId"),
             "pursue" => HasOnlyKeys(arguments, "partyId") && HasText(arguments, "partyId"),
             "dialogueSelect" => HasOnlyKeys(arguments, "optionId") && HasText(arguments, "optionId"),
@@ -958,6 +958,8 @@ internal sealed class NativeMailboxClient : IAgentHostVillageToolsQuestNativeCli
         var validCases = new (string Action, string Json)[]
         {
             ("mapPartyTargets", "{}"),
+            ("mapSettlementTargets", "{}"),
+            ("move", "{\"settlementId\":\"town-far\"}"),
             ("pursue", "{\"partyId\":\"observed-bandit\"}"),
             ("menuSelect", "{\"menuId\":\"encounter\",\"optionId\":\"str_order_attack\"}"),
             ("menuSelect", "{\"menuId\":\"encounter\",\"optionId\":\"surrender\"}"),

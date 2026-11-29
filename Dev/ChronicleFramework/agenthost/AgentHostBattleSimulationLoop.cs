@@ -15,6 +15,9 @@ internal static class AgentHostBattleSimulationLoop
     // One renown point needs roughly one bandit fight, so the route has to survive several
     // travel legs; the cap only stops a route that never finds contact at all.
     private const int MaxHuntTravelLegs = 24;
+    private const double MinimumHuntTravelDistance = 3d;
+    private const double MinimumFarHuntDistance = 30d;
+    private const int MaxFarSettlementQueries = 6;
     private const string ContractId = "native-campaign-battle-simulation-v1";
     private const string WeakPartySurrenderResponseTextId = "LLEffOga";
 
@@ -59,6 +62,9 @@ internal static class AgentHostBattleSimulationLoop
         var mapPartyTargetsQueried = false;
         var huntSearchedSettlementIds = new HashSet<string>(StringComparer.Ordinal);
         var huntTravelLegCount = 0;
+        var farSettlementQueryCount = 0;
+        JsonArray? farSettlementTargets = null;
+        string? lastHuntSettlementId = null;
         var mapConversationContinuationCount = 0;
         var battleWasStarted = false;
         var nativeBattleMissionRequested = false;
@@ -495,16 +501,57 @@ internal static class AgentHostBattleSimulationLoop
                 }
 
                 var deferredPartyTargetIds = BuildDeferredPartyTargetIds(ledger.Trace, state, observedTargets);
-                var travellingToHuntSettlement = !string.IsNullOrWhiteSpace(ReadString(state["location"] as JsonObject, "targetSettlementId"));
-                var huntSettlementId = travellingToHuntSettlement ? null : ChooseHuntSettlementId(state, huntSearchedSettlementIds);
+                var locationNow = state["location"] as JsonObject;
+                var currentSettlementIdNow = ReadString(locationNow, "currentSettlementId");
+                var targetSettlementIdNow = ReadString(locationNow, "targetSettlementId");
+                var partyMovingNow = ReadBoolean(state["party"] as JsonObject, "isMoving");
+                // Native keeps TargetSettlement set after arrival, so "travelling" must mean a move
+                // that is actually under way toward somewhere the party is not standing yet.
+                // Trusting the stale target ended the Renown leg at its own destination gate.
+                var travellingToHuntSettlement = !string.IsNullOrWhiteSpace(targetSettlementIdNow) &&
+                    !string.Equals(targetSettlementIdNow, currentSettlementIdNow, StringComparison.Ordinal) &&
+                    (partyMovingNow || string.Equals(targetSettlementIdNow, lastHuntSettlementId, StringComparison.Ordinal));
+                var huntSettlementId = travellingToHuntSettlement ? null : ChooseHuntSettlementId(state, huntSearchedSettlementIds, lastHuntSettlementId);
+                if (huntSettlementId is null && !travellingToHuntSettlement && huntTravelLegCount < MaxHuntTravelLegs &&
+                    farSettlementQueryCount < MaxFarSettlementQueries && lastHuntSettlementId is not null)
+                {
+                    // Native only reports parties and settlements inside the party's seeing range, and a
+                    // renown route parked at one gate sees nothing but that town. Ask for the wide
+                    // settlement list once and travel to a real distance instead of re-entering the gate.
+                    var farTargets = await QueryFarSettlementTargetsAsync(client, processId, elapsed.Token);
+                    if (farTargets is not null)
+                    {
+                        farSettlementTargets = farTargets;
+                        farSettlementQueryCount++;
+                        AgentHostHarnessProgressTrace.RecordPassiveObservation("native-renown-far-settlement-targets", new JsonObject
+                        {
+                            ["count"] = farTargets.Count,
+                            ["queryIndex"] = farSettlementQueryCount
+                        });
+                    }
+                }
+                if (huntSettlementId is null && farSettlementTargets is not null)
+                    huntSettlementId = ChooseFarHuntSettlementId(farSettlementTargets, huntSearchedSettlementIds, lastHuntSettlementId);
                 if (huntSettlementId is null && !travellingToHuntSettlement && huntTravelLegCount < MaxHuntTravelLegs)
                 {
-                    // Every nearby settlement was searched once. Renown needs repeated contact, so
-                    // the route sweeps the same settlements again instead of ending the objective.
-                    huntSearchedSettlementIds.Clear();
-                    huntSettlementId = ChooseHuntSettlementId(state, huntSearchedSettlementIds);
+                    // Nothing left inside the seeing range: sweep the wide list again rather than
+                    // ending, still refusing the town the party just left.
+                    if (lastHuntSettlementId is not null) huntSearchedSettlementIds.Remove(lastHuntSettlementId);
+                    huntSettlementId = ChooseHuntSettlementId(state, huntSearchedSettlementIds, lastHuntSettlementId)
+                        ?? (farSettlementTargets is null ? null : ChooseFarHuntSettlementId(farSettlementTargets, huntSearchedSettlementIds, lastHuntSettlementId));
                 }
                 if (huntTravelLegCount >= MaxHuntTravelLegs) huntSettlementId = null;
+                if (!travellingToHuntSettlement && !string.IsNullOrWhiteSpace(huntSettlementId))
+                    AgentHostHarnessProgressTrace.RecordPassiveObservation("native-renown-hunt-selection", new JsonObject
+                    {
+                        ["chosenSettlementId"] = huntSettlementId,
+                        ["currentSettlementId"] = currentSettlementIdNow,
+                        ["targetSettlementId"] = targetSettlementIdNow,
+                        ["partyIsMoving"] = partyMovingNow,
+                        ["excludedSettlementId"] = lastHuntSettlementId,
+                        ["searchedCount"] = huntSearchedSettlementIds.Count,
+                        ["candidates"] = DescribeHuntCandidates(state)
+                    });
                 var catalog = BuildActionCatalog(state, observedTargets, requestedTargetId, battleWasStarted, mapPartyTargetsQueried,
                     recoverPlayerCaptivity, deferredPartyTargetIds, rejectedEscapeOptionFingerprint, huntSettlementId);
                 var partyScreenDoneSuppressed = false;
@@ -865,6 +912,7 @@ internal static class AgentHostBattleSimulationLoop
                 {
                     huntSearchedSettlementIds.Add(huntSettlementId!);
                     huntTravelLegCount++;
+                    lastHuntSettlementId = huntSettlementId;
                     var huntWatchStartedUtc = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture);
                     var huntDayBefore = ReadDouble(currentNative, "campaignDay", double.NaN);
                     var huntTimeBefore = ReadString(currentNative, "timeControlMode");
@@ -1402,16 +1450,65 @@ internal static class AgentHostBattleSimulationLoop
     /// inside current visual range. When nothing hostile is visible the route must still travel,
     /// so pick the nearest settlement that has not been searched yet in this run.
     /// </summary>
-    internal static string? ChooseHuntSettlementId(JsonObject state, ISet<string> alreadySearched)
+    private static async Task<JsonArray?> QueryFarSettlementTargetsAsync(IAgentHostBattleSimulationNativeClient client, int processId, CancellationToken token)
+    {
+        using var response = await client.ExecuteBattleSimulationActionAsync("mapSettlementTargets", new JsonObject(), token);
+        if (ReadInt(response.RootElement, "processId", -1) != processId) return null;
+        var receipt = SafeReceipt("mapSettlementTargets", response.RootElement);
+        if (ReadString(receipt, "status") != "completed") return null;
+        var targets = receipt["data"]?["mapSettlementTargets"] as JsonArray;
+        return targets is null ? null : CloneArray(targets);
+    }
+
+    internal static string? ChooseFarHuntSettlementId(JsonArray? farTargets, ISet<string> alreadySearched, string? excludeSettlementId)
+    {
+        if (farTargets is null) return null;
+        var eligible = farTargets.OfType<JsonObject>()
+            .Where(row => ReadString(row, "type") is "town" or "village")
+            .Where(row => !ReadBoolean(row, "hostile") && !ReadBoolean(row, "underSiege"))
+            .Where(row => !alreadySearched.Contains(ReadString(row, "id") ?? string.Empty))
+            .Where(row => !string.Equals(ReadString(row, "id"), excludeSettlementId, StringComparison.Ordinal))
+            .Select(row => new { Id = ReadString(row, "id"), Distance = ReadDouble(row, "distance", 0d) })
+            .Where(row => !string.IsNullOrWhiteSpace(row.Id))
+            .ToArray();
+        var realDistance = eligible.Where(row => row.Distance >= MinimumFarHuntDistance).OrderBy(row => row.Distance).FirstOrDefault();
+        if (realDistance is not null) return realDistance.Id;
+        return eligible.OrderByDescending(row => row.Distance).FirstOrDefault()?.Id;
+    }
+
+    internal static JsonArray DescribeHuntCandidates(JsonObject state)
+    {
+        var rows = new JsonArray();
+        var settlements = state["nearbySettlements"] as JsonArray;
+        if (settlements is null) return rows;
+        foreach (var row in settlements.OfType<JsonObject>())
+        {
+            rows.Add(new JsonObject
+            {
+                ["id"] = ReadString(row, "id"),
+                ["type"] = ReadString(row, "type"),
+                ["distance"] = ReadDouble(row, "distance", 0d),
+                ["hostile"] = ReadBoolean(row, "hostile"),
+                ["underSiege"] = ReadBoolean(row, "underSiege")
+            });
+        }
+        return rows;
+    }
+
+    internal static string? ChooseHuntSettlementId(JsonObject state, ISet<string> alreadySearched, string? excludeSettlementId = null)
     {
         var currentSettlementId = ReadString(state["location"] as JsonObject, "currentSettlementId");
         var settlements = state["nearbySettlements"] as JsonArray;
         return settlements?.OfType<JsonObject>()
             .Where(row => ReadString(row, "type") is "town" or "village")
             .Where(row => !ReadBoolean(row, "hostile") && !ReadBoolean(row, "underSiege"))
+            // A settlement the party is standing on gives no distance to cross, so a hunt leg that
+            // targets it only re-enters the same town gate and freezes the map there.
+            .Where(row => ReadDouble(row, "distance", 0d) >= MinimumHuntTravelDistance)
             .Select(row => ReadString(row, "id"))
             .FirstOrDefault(id => !string.IsNullOrWhiteSpace(id) &&
                                   !string.Equals(id, currentSettlementId, StringComparison.Ordinal) &&
+                                  !string.Equals(id, excludeSettlementId, StringComparison.Ordinal) &&
                                   !alreadySearched.Contains(id!));
     }
 
@@ -1728,8 +1825,9 @@ internal static class AgentHostBattleSimulationLoop
         results.Add(new { scenario = "battle-loop-can-leave-native-training-field-location-menu-without-treating-it-as-hostile", passed = true });
         var huntMap = (JsonObject)mapState.DeepClone();
         huntMap["nearbySettlements"] = new JsonArray(
-            new JsonObject { ["id"] = "town_hunt_a", ["type"] = "town", ["distance"] = 1.2, ["hostile"] = false, ["underSiege"] = false },
-            new JsonObject { ["id"] = "village_hunt_b", ["type"] = "village", ["distance"] = 2.4, ["hostile"] = false, ["underSiege"] = false });
+            new JsonObject { ["id"] = "town_hunt_a", ["type"] = "town", ["distance"] = 4.2, ["hostile"] = false, ["underSiege"] = false },
+            new JsonObject { ["id"] = "village_hunt_b", ["type"] = "village", ["distance"] = 6.4, ["hostile"] = false, ["underSiege"] = false },
+            new JsonObject { ["id"] = "town_underfoot", ["type"] = "town", ["distance"] = 0.3, ["hostile"] = false, ["underSiege"] = false });
         huntMap["location"]!["currentSettlementId"] = null;
         var huntCatalog = BuildActionCatalog(huntMap, new JsonArray(), null, false, true, huntSettlementId: "town_hunt_a");
         var huntDecision = new JsonObject { ["action"] = "move", ["arguments"] = new JsonObject { ["SettlementId"] = "town_hunt_a" } };
@@ -1742,8 +1840,24 @@ internal static class AgentHostBattleSimulationLoop
             throw new AgentHostException("battle-loop-self-test-renown-hunt-travel-without-target", "Settlement travel must only be published when the loop chose a search settlement.");
         var searchedHuntSettlements = new HashSet<string>(StringComparer.Ordinal) { "town_hunt_a" };
         if (ChooseHuntSettlementId(huntMap, searchedHuntSettlements) != "village_hunt_b" ||
-            ChooseHuntSettlementId(huntMap, new HashSet<string>(StringComparer.Ordinal) { "town_hunt_a", "village_hunt_b" }) is not null)
+            ChooseHuntSettlementId(huntMap, new HashSet<string>(StringComparer.Ordinal), "town_hunt_a") != "village_hunt_b" ||
+            ChooseHuntSettlementId(huntMap, new HashSet<string>(StringComparer.Ordinal), "village_hunt_b") != "town_hunt_a" ||
+            ChooseHuntSettlementId(huntMap, new HashSet<string>(StringComparer.Ordinal)) is null ||
+            ChooseHuntSettlementId(huntMap, new HashSet<string>(StringComparer.Ordinal)) == "town_underfoot" ||
+            ChooseHuntSettlementId(huntMap, new HashSet<string>(StringComparer.Ordinal) { "town_hunt_a", "village_hunt_b" }, "town_hunt_a") is not null)
             throw new AgentHostException("battle-loop-self-test-renown-hunt-settlement-rotation", "Renown travel must rotate to an unsearched settlement and stop asking once every settlement has been searched.");
+        var farTargets = new JsonArray(
+            new JsonObject { ["id"] = "town_far_near", ["type"] = "town", ["distance"] = 12.0, ["hostile"] = false, ["underSiege"] = false },
+            new JsonObject { ["id"] = "village_far_mid", ["type"] = "village", ["distance"] = 34.0, ["hostile"] = false, ["underSiege"] = false },
+            new JsonObject { ["id"] = "town_far_far", ["type"] = "town", ["distance"] = 71.0, ["hostile"] = false, ["underSiege"] = false },
+            new JsonObject { ["id"] = "town_far_hostile", ["type"] = "town", ["distance"] = 31.0, ["hostile"] = true, ["underSiege"] = false });
+        if (ChooseFarHuntSettlementId(farTargets, new HashSet<string>(StringComparer.Ordinal), null) != "village_far_mid" ||
+            ChooseFarHuntSettlementId(farTargets, new HashSet<string>(StringComparer.Ordinal) { "village_far_mid" }, null) != "town_far_far" ||
+            ChooseFarHuntSettlementId(farTargets, new HashSet<string>(StringComparer.Ordinal), "village_far_mid") != "town_far_far" ||
+            ChooseFarHuntSettlementId(farTargets, new HashSet<string>(StringComparer.Ordinal) { "village_far_mid", "town_far_far" }, null) != "town_far_near" ||
+            ChooseFarHuntSettlementId(new JsonArray(), new HashSet<string>(StringComparer.Ordinal), null) is not null)
+            throw new AgentHostException("battle-loop-self-test-renown-far-settlement-selection", "The wide settlement list must supply the nearest settlement beyond the seeing range, skip hostile towns and the town just left, and fall back to the farthest eligible row instead of the gate the party is standing on.");
+        results.Add(new { scenario = "battle-loop-falls-back-to-the-wide-settlement-list-when-the-seeing-range-holds-only-the-town-just-left", passed = true });
         results.Add(new { scenario = "battle-loop-travels-to-unsearched-settlements-when-no-hostile-bandit-is-in-native-visual-range", passed = true });
         var pursue = BuildActionCatalog(mapState, candidates, null, false, true, huntSettlementId: "town_hunt_a");
         if (pursue.Count != 1 || ReadString(pursue[0] as JsonObject, "action") != "pursue")

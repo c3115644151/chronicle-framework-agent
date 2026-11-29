@@ -300,6 +300,12 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
             ordinaryPausedTarget != "town-a")
             throw new AgentHostException("establish-clan-autonomy-paused-bandit-priority-failed", "A monitor-confirmed visible hostile Bandit must reach the existing BattleSimulation route before generic stalled-move recovery; ordinary paused settlement moves still return to the parent mover.");
         results.Add(new { scenario = "establish-clan-autonomy-prioritizes-visible-hostile-bandit-battle-over-generic-paused-move-retry", passed = true });
+        if (!HasVisibleHostileBandit(pausedVisibleBanditTravel.RootElement) ||
+            HasVisibleHostileBandit(pausedVisibleNeutralTravel.RootElement) ||
+            HasVisibleHostileBandit(JsonDocument.Parse(pausedBanditChildFailure.ToJsonString()).RootElement) ||
+            !HasVisibleHostileBandit(hostileBanditInterruption.RootElement))
+            throw new AgentHostException("establish-clan-autonomy-visible-bandit-pursuit-classification-failed", "A monitor-paused settlement move with a hostile Bandit inside Native visual range must be recognized as a pursuit candidate before any encounter exists, while neutral parties, missing state and non-object payloads must not be.");
+        results.Add(new { scenario = "establish-clan-autonomy-recognizes-a-visible-hostile-bandit-that-has-no-encounter-yet", passed = true });
 
         using var safeObjectiveProviderMap = JsonDocument.Parse("""
             {"status":"completed","state":{"context":{"gameState":"MapState","inquiryOpen":false,"escapeMenuOpen":false,"isWaitMenu":false,"isWaitActive":false,"encounterActive":false,"captivity":{"isCaptive":false},"sceneNotification":{"hasActiveNotification":false}},"party":{"isMoving":false}}}
@@ -736,6 +742,7 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
         var maxDecisions = Math.Clamp(ReadInt(request, "maxDecisions", AgentHostCampaignLoop.MaxCumulativeDecisions), 1, AgentHostCampaignLoop.MaxCumulativeDecisions);
         var maxElapsedSeconds = Math.Clamp(ReadInt(request, "maxElapsedSeconds", 86400), 1, 86400);
         var nativeActions = 0;
+        var banditPursuitSimulationCount = 0;
         var checkpointClient = client as IAgentHostCampaignCheckpointNativeClient;
         JsonObject? campaignCheckpoint = null;
         var objectiveAttemptMemory = AgentHostEycObjectiveAttemptMemory.Empty();
@@ -1784,6 +1791,44 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                             string.IsNullOrWhiteSpace(incidentMission.Termination) ? "native-battle-mission-interruption-failed" : incidentMission.Termination,
                             journalObjectives, snapshot, differences);
                     }
+                    // A Bandit that only entered Native visual range during a settlement move leaves no
+                    // encounter behind: the monitor pauses the clock and the child stops. The encounter-only
+                    // route below never matched that state, so the parent replanned the same travel into the
+                    // same Bandit until the decision budget was gone. Hand the paused map to the battle
+                    // subflow, which pursues the visible party before any encounter exists.
+                    if (string.Equals(childFailureCode, AgentHostNativeMapMovementMonitor.FailureCode, StringComparison.Ordinal) &&
+                        banditPursuitSimulationCount < MaxBanditPursuitSimulations &&
+                        ledger.Decisions < maxDecisions &&
+                        HasVisibleHostileBandit(failedState.RootElement) &&
+                        client is IAgentHostBattleSimulationNativeClient pursuitBattleClient)
+                    {
+                        banditPursuitSimulationCount++;
+                        using var pursuitBattleRequest = await BuildCurrentBattleInterruptionRequestAsync(request, questDetailsClient, objectiveId, elapsed.Token);
+                        var pursuitBattle = await AgentHostBattleSimulationLoop.RunAsync(
+                            pursuitBattleRequest.RootElement, pursuitBattleClient, provider, ledger, elapsed.Token,
+                            recoverPlayerCaptivity: true);
+                        AgentHostHarnessProgressTrace.RecordObjectiveSubflowResult("incidentBanditPursuitSimulation", pursuitBattle);
+                        ledger.AdoptDelegated(pursuitBattle);
+                        nativeActions += ReadInt(pursuitBattle, "actionsExecuted", 0);
+                        objectiveRuns.Add(new JsonObject
+                        {
+                            ["objectiveId"] = "incidentBanditPursuitSimulation",
+                            ["interruptedObjectiveId"] = objectiveId,
+                            ["status"] = ReadString(pursuitBattle, "status"),
+                            ["termination"] = ReadString(pursuitBattle, "termination"),
+                            ["actionsExecuted"] = ReadInt(pursuitBattle, "actionsExecuted", 0),
+                            ["playerOutcome"] = ReadString(pursuitBattle, "playerOutcome")
+                        });
+                        var pursuitCompleted = ReadString(pursuitBattle, "status") == "completed";
+                        ledger.Trace.Add(new JsonObject
+                        {
+                            ["stage"] = pursuitCompleted ? "objective-replanned-after-visible-bandit-pursuit" : "visible-bandit-pursuit-did-not-complete",
+                            ["objectiveId"] = objectiveId,
+                            ["pursuitTermination"] = ReadString(pursuitBattle, "termination"),
+                            ["replayedChildActions"] = false
+                        });
+                        if (pursuitCompleted) continue;
+                    }
                     if (ShouldRouteToBattleSimulation(failedState.RootElement, childFailureCode) &&
                         client is IAgentHostBattleSimulationNativeClient incidentBattleClient)
                     {
@@ -2538,6 +2583,22 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
         !string.IsNullOrWhiteSpace(targetSettlementId) && double.IsFinite(campaignDay) &&
         (!missingTargetsAtCampaignDay.TryGetValue(targetSettlementId, out var priorDay) || campaignDay > priorDay);
 
+    internal static bool HasVisibleHostileBandit(JsonElement native)
+    {
+        if (native.ValueKind != JsonValueKind.Object ||
+            !native.TryGetProperty("state", out var stateElement) || stateElement.ValueKind != JsonValueKind.Object ||
+            !stateElement.TryGetProperty("nearbyParties", out var parties) || parties.ValueKind != JsonValueKind.Array)
+            return false;
+        foreach (var party in parties.EnumerateArray())
+        {
+            if (party.ValueKind != JsonValueKind.Object) continue;
+            if (!party.TryGetProperty("hostile", out var hostile) || hostile.ValueKind != JsonValueKind.True) continue;
+            if (!party.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String) continue;
+            if (string.Equals(type.GetString(), "bandit", StringComparison.Ordinal)) return true;
+        }
+        return false;
+    }
+
     internal static bool ShouldReturnPausedNativeMoveToParent(JsonObject? child, JsonElement native, out string targetSettlementId)
     {
         targetSettlementId = string.Empty;
@@ -2624,6 +2685,7 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
     }
 
     internal const int MaxEncounterClearedReplans = 12;
+    internal const int MaxBanditPursuitSimulations = 6;
     internal const int MaxConversationLeaves = 4;
     internal const int MaxMissionConversationDecisions = 16;
         internal const int MaxMissionConversationSurfaceRetries = 4;
