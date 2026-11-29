@@ -2327,7 +2327,14 @@ A0/A30/A60: day=91077.375, moving=False, tc=StoppablePlay   （仍然完全不�
 
 停止语义说明：这里的"停止进程"是**在下一个原生动作前停住**，不是杀进程。链路是 mod 写 `agent-control.json`（hold+reason）→ `agenthost/AgentHostControlHold.WaitWhileHeldAsync` 在每次非 `state` 动作前轮询该文件 → 释放后自动继续；因此不会出现"动作做到一半被打断"的脏状态。
 
-未验证：本轮只做到 mod 编译通过，真机上三个键的手感与"暂停后能否无缝恢复"尚未实测（下一步用一次短探针：开跑→按 ESC→看 Host 是否停在下一步→关菜单→看是否继续）。
+真机证据（探针 `TestResults/_tmp/probe-failsafe-keys.ps1`，`CHRONICLE_HARNESS_AGENT_INPUT_LOCK=1` 的 Harness 会话）：
+
+- `escapeMenuOpen=True` 且 `agent-control.json` 变成 `{"hold":true,"reason":"escape-menu"}`——即"打开 ESC 菜单 → Agent 在下一个原生动作前停住"，关掉菜单后同一文件回到 `hold=false`；
+- `agent-status-panel-ready` 与 `agent-status-panel-auto-shown|detail=False` 证明状态面板在 Harness 跑动期间照常渲染（面板读 `agent-live-status.json`，不受 hold 影响）；
+- `harness-agent-input-lock|locked=True|scope=visual-capture` 证明这些行为发生在"Agent 持有输入锁"的前提下。
+
+未验证（说清楚）：K 与 F 的**物理按键**路径没有被自动化证据覆盖——`Input.PressKey(InputKey.K)` 在本构建里不会让 `Input.IsKeyDown/IsKeyPressed` 变真（探针实测 `down=False|pressed=False`，ESC 同样），所以无法用合成按键验证键位本身。实际生效的风险点只有 `PollFailsafeTakeoverKey` 里那一行按键读取；它读的是注册过的 GameKey（默认 K，可在游戏按键设置里改），与既有的 F10 交接键走同一套 `Input.IsKeyDown` 判定。
+
 
 ## Contract 7.789 — Renown 狩猎选点改为状态化（距离门槛 + 排除刚离开的城）
 

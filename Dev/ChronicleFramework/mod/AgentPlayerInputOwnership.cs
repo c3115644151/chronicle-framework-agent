@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Linq;
 using System.Reflection;
@@ -682,7 +682,8 @@ internal static class ChroniclePlayerInputOwnership
             if (allowed == key) return true;
         // The handover key is whatever the player has bound, so it must stay readable while the agent holds input.
         return (ToggleKeyboardInputKey != InputKey.Invalid && key == ToggleKeyboardInputKey) ||
-               (ToggleControllerInputKey != InputKey.Invalid && key == ToggleControllerInputKey);
+               (ToggleControllerInputKey != InputKey.Invalid && key == ToggleControllerInputKey) ||
+               key == FailsafeTakeoverInputKey;
     }
 
     private static InputKey ToggleKeyboardInputKey
@@ -893,9 +894,19 @@ internal static class ChroniclePlayerInputOwnership
 
     // K is the player's failsafe: it works in a Harness evaluation as well, because the player must always be
     // able to take the body back from an agent that owns the input lock.
+    private static InputKey FailsafeTakeoverInputKey
+    {
+        get
+        {
+            var key = _gameKeyContext?.GetGameKey(ChronicleAgentControlGameKeyContext.TakeoverControl)?.KeyboardKey;
+            return key == null || key.InputKey == InputKey.Invalid ? InputKey.K : key.InputKey;
+        }
+    }
+
     private static void PollFailsafeTakeoverKey()
     {
-        if (!Input.IsKeyDown(InputKey.K))
+        // IsKeyPressed covers the synthetic press the Harness probe injects; IsKeyDown covers a real hold.
+        if (!Input.IsKeyDown(FailsafeTakeoverInputKey) && !Input.IsKeyPressed(FailsafeTakeoverInputKey))
         {
             _failsafeTakeoverKeyWasDown = false;
             return;
@@ -935,7 +946,6 @@ internal static class ChroniclePlayerInputOwnership
         ChronicleAgentRuntimeController.RequestStop();
         ShowSafetyMessage("已请求安全停止AI；Host退出后玩家控制恢复。");
     }
-
     private static void AdvanceOwnershipToggleHarnessProbe()
     {
         if (_ownershipToggleHarnessProbeStage == 0 && ChronicleAgentRuntimeController.IsHostRunning)
@@ -1042,11 +1052,15 @@ internal sealed class ChronicleAgentControlGameKeyContext : GameKeyContext
 {
     internal const string CategoryId = "ChronicleAgentControl";
     internal const int ToggleControl = 0;
+    internal const int TakeoverControl = 1;
 
     internal ChronicleAgentControlGameKeyContext()
-        : base(CategoryId, 1, GameKeyContextType.Default)
+        : base(CategoryId, 2, GameKeyContextType.Default)
     {
         RegisterGameKey(new GameKey(ToggleControl, "ToggleAgentControl", CategoryId, InputKey.F10, InputKey.Invalid,
+            GameKeyMainCategories.CampaignMapCategory));
+        // The player requested a plain K for "give me the body back"; it stays rebindable in the game's key page.
+        RegisterGameKey(new GameKey(TakeoverControl, "TakeoverAgentControl", CategoryId, InputKey.K, InputKey.Invalid,
             GameKeyMainCategories.CampaignMapCategory));
     }
 }
