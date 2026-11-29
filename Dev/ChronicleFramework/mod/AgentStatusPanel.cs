@@ -17,7 +17,8 @@ internal static class ChronicleAgentStatusPanel
 {
     private const string MovieName = "ChronicleAgentStatus";
     private const float PollIntervalSeconds = 0.25f;
-    private static readonly InputKey[] OpenKeys = { InputKey.F7 };
+    // F is the panel key the player asked for; F7 stays as the legacy binding.
+    private static readonly InputKey[] OpenKeys = { InputKey.F, InputKey.F7 };
     private const string HarnessShowVariable = "CHRONICLE_HARNESS_SHOW_STATUS_PANEL";
     private const string HarnessDetailVariable = "CHRONICLE_HARNESS_STATUS_DETAIL";
     private const string HarnessSnapshotPathVariable = "CHRONICLE_HARNESS_STATUS_SNAPSHOT_PATH";

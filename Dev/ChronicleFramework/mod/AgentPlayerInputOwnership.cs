@@ -45,9 +45,12 @@ internal static class ChroniclePlayerInputOwnership
     private static bool _playerTakeover;
     private static bool _pauseGuardInstalled;
     private static bool _stopKeyWasDown;
+    private static bool _failsafeTakeoverKeyWasDown;
     private static readonly Harmony PauseGuardHarmony = new Harmony("ChronicleFramework.AgentPlayerInputPauseGuard");
     private static readonly string[] BlockedPlayerTimeControlKeys = { "MapTimeStop", "MapTimeTogglePause", "MapTimeFastForward", "MapTimeNormal" };
-    private static readonly InputKey[] PlayerInputWhitelist = { InputKey.Escape, InputKey.F6, InputKey.F7, InputKey.F9, InputKey.F10 };
+    // The player keeps four escapes from an agent that owns the body: ESC opens the Native menu, K takes the
+    // reins back, F/F7 open the status panel and F9 ends the agent. They stay readable even in a Harness run.
+    private static readonly InputKey[] PlayerInputWhitelist = { InputKey.Escape, InputKey.K, InputKey.F, InputKey.F6, InputKey.F7, InputKey.F9, InputKey.F10 };
     private static readonly System.Collections.Generic.HashSet<string> _blockedPlayerInputLogged = new System.Collections.Generic.HashSet<string>();
     private static long _blockedPlayerInputTotal;
 
@@ -85,7 +88,9 @@ internal static class ChroniclePlayerInputOwnership
 
         var runtimeOwnsInput = ChronicleAgentRuntimeController.ShouldOwnPlayerInput;
         var harnessOwnsInput = inputProtectionReady && IsHarnessAgentInputLockRequested();
-        var takeover = _playerTakeover && ChronicleAgentRuntimeController.OwnsHost && !harnessOwnsInput;
+        // A player takeover must also survive a Harness run: the evaluation keeps driving only until the
+        // player presses K, and the control channel then holds the Host before its next Native action.
+        var takeover = _playerTakeover && (ChronicleAgentRuntimeController.OwnsHost || harnessOwnsInput);
         var shouldLock = (runtimeOwnsInput || harnessOwnsInput) && !takeover;
         var runFocusProbe = Environment.GetEnvironmentVariable("CHRONICLE_HARNESS_AGENT_INPUT_FOCUS_TEST") == "1";
         if (runFocusProbe && !runtimeOwnsInput && !_focusProbeBaselineCaptured)
@@ -574,8 +579,7 @@ internal static class ChroniclePlayerInputOwnership
     // never races an order that is already in flight.
     private static void SyncControlHold(bool takeover, bool harnessOwnsInput)
     {
-        if (harnessOwnsInput) return;
-        if (!ChronicleAgentRuntimeController.OwnsHost)
+        if (!ChronicleAgentRuntimeController.OwnsHost && !harnessOwnsInput)
         {
             if (_playerTakeover) _playerTakeover = false;
             ChronicleAgentControlChannel.ClearHold();
@@ -887,6 +891,33 @@ internal static class ChroniclePlayerInputOwnership
         HandleToggle();
     }
 
+    // K is the player's failsafe: it works in a Harness evaluation as well, because the player must always be
+    // able to take the body back from an agent that owns the input lock.
+    private static void PollFailsafeTakeoverKey()
+    {
+        if (!Input.IsKeyDown(InputKey.K))
+        {
+            _failsafeTakeoverKeyWasDown = false;
+            return;
+        }
+        if (_failsafeTakeoverKeyWasDown) return;
+        _failsafeTakeoverKeyWasDown = true;
+        if (!ChronicleAgentRuntimeController.OwnsHost && !ChronicleAgentRuntimeController.ShouldOwnPlayerInput &&
+            !IsHarnessAgentInputLockRequested())
+            return;
+        _playerTakeover = !_playerTakeover;
+        if (_playerTakeover)
+        {
+            ChronicleAgentControlChannel.SetHold(true, ChronicleAgentControlChannel.PlayerTakeoverReason);
+            ChronicleDiagnostics.Write("agent-input-failsafe-takeover|state=player|key=K");
+            ShowSafetyMessage("玩家已接管（K）：AI 会在下一个原生动作前停住。再按 K 交还控制，F 打开状态面板。");
+            return;
+        }
+        ChronicleAgentControlChannel.ClearHold();
+        ChronicleDiagnostics.Write("agent-input-failsafe-takeover|state=agent|key=K");
+        ShowSafetyMessage("AI 已恢复控制（K）；玩家输入重新锁定，按 ESC 可随时打开菜单暂停。");
+    }
+
     private static void PollStopKey()
     {
         if (IsHarnessAgentInputLockRequested()) return;
@@ -978,6 +1009,7 @@ internal static class ChroniclePlayerInputOwnership
         protected override void OnTick(float dt)
         {
             PollToggleKey();
+            PollFailsafeTakeoverKey();
             PollStopKey();
         }
     }

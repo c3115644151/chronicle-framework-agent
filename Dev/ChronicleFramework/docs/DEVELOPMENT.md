@@ -1,6 +1,6 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.789
+Contract version: 7.790
 
 ## Contract 7.747 — Host 有界驱动 Mission 会话（首次真机走通遭遇对话）
 
@@ -2312,6 +2312,22 @@ A0/A30/A60: day=91077.375, moving=False, tc=StoppablePlay   （仍然完全不�
 ```
 
 一次变更只推进一个验收层或一个消费者。新 API 先 Probe；行为代码先只读；写入原版状态前必须有基线、回滚和回归测试。
+
+## Contract 7.790 — 玩家保命键：ESC 暂停、K 接管、F 面板，在 Harness 运行中也生效
+
+玩家反馈："按下按键毫无反应，无法调出 UI 界面，也没法接管身体"。核对后确认不是卡死：Harness 评测运行时 mod 锁定玩家输入（`CHRONICLE_HARNESS_AGENT_INPUT_LOCK=1`），而既有的交接逻辑对 Harness 一律早退——`Tick()` 里 `takeover = _playerTakeover && OwnsHost && !harnessOwnsInput`、`SyncControlHold` 首行 `if (harnessOwnsInput) return;`，于是 ESC 之外的保命键全部失效。
+
+改动（`mod/AgentPlayerInputOwnership.cs`、`mod/AgentStatusPanel.cs`）：
+
+- 玩家输入白名单补 `InputKey.K` 与 `InputKey.F`（原有 ESC/F6/F7/F9/F10），被输入锁 patch 拦截时这几个键仍然可读；
+- 新增 `PollFailsafeTakeoverKey()`：K 边沿触发切换 `_playerTakeover`，接管时写 `ChronicleAgentControlChannel.SetHold(true, "player-takeover")` 并解锁玩家输入，再按一次清除 hold 交还；诊断行 `agent-input-failsafe-takeover|state=player|key=K` / `state=agent`；
+- `takeover` 判据去掉 `!harnessOwnsInput`，`shouldLock` 改为 `(runtimeOwnsInput || harnessOwnsInput) && !takeover`；
+- `SyncControlHold` 去掉 Harness 早退，退出条件改为"既不拥有 Host 也无 Harness 占输入"；ESC 打开原生菜单时写 `escape-menu` hold，关闭后清除——即"打开菜单自动停止，关闭后恢复"；
+- 状态面板 `OpenKeys` 加 `InputKey.F`（F7 保留为旧绑定），面板读 Host 的 `agent-live-status.json`，`state` 读取不受 hold 影响，所以暂停期间面板仍刷新。
+
+停止语义说明：这里的"停止进程"是**在下一个原生动作前停住**，不是杀进程。链路是 mod 写 `agent-control.json`（hold+reason）→ `agenthost/AgentHostControlHold.WaitWhileHeldAsync` 在每次非 `state` 动作前轮询该文件 → 释放后自动继续；因此不会出现"动作做到一半被打断"的脏状态。
+
+未验证：本轮只做到 mod 编译通过，真机上三个键的手感与"暂停后能否无缝恢复"尚未实测（下一步用一次短探针：开跑→按 ESC→看 Host 是否停在下一步→关菜单→看是否继续）。
 
 ## Contract 7.789 — Renown 狩猎选点改为状态化（距离门槛 + 排除刚离开的城）
 
