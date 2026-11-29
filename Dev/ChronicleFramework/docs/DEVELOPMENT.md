@@ -1,6 +1,6 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.790
+Contract version: 7.791
 
 ## Contract 7.747 — Host 有界驱动 Mission 会话（首次真机走通遭遇对话）
 
@@ -2312,6 +2312,21 @@ A0/A30/A60: day=91077.375, moving=False, tc=StoppablePlay   （仍然完全不�
 ```
 
 一次变更只推进一个验收层或一个消费者。新 API 先 Probe；行为代码先只读；写入原版状态前必须有基线、回滚和回归测试。
+
+## Contract 7.791 — 面板先修"看不见的根因"：构建从不部署 module 资源；正文重排并删掉原生已显示的信息
+
+玩家反馈面板文字挤在一起、没有设计感。查下来真正的根因不是排版参数：`mod/ChronicleFramework.csproj` 只输出 DLL，**从不把 `module/**` 同步到游戏模块目录**，于是游戏一直加载旧的 `GUI/Prefabs/ChronicleAgentStatus.xml`（`Body` 的 `MarginTop="4"` 紧贴标题，正文压在标题上）。这也解释了为什么改 XML 后截图毫无变化。
+
+修复与改动：
+
+- csproj 新增 `SyncChronicleModuleResources`（`AfterTargets="Build"`）：把 `module/**` 复制到 `$(ChronicleGameRoot)\Modules\ChronicleFramework\`，`SkipUnchangedFiles="true"`。此后改 prefab/brushes/ModuleData 才真正生效。
+- 面板改成 600 宽的两段式卡片：标题行（`ChronicleAgentStatus.Title`，另有一条 1px `Divider` 分隔）+ 正文（`TextBody`，行距 9，标签列三空格固定缩进，值 `Trim` 到 40~42 字符）。此前"纵向边距不生效"的结论是错的——那是旧 prefab 从未被部署造成的假象，部署修好后 `MarginTop` 正常分层。
+- 按玩家意见删掉原生 UI 本来就显示的信息：金币、队伍人数、战役日不再进面板；简洁模式只留"正在做 / 理由 / 目标"，技术字段（模型、token、动作数、失败码、决策 JSON）留在 F6 详细模式。
+- 面板三处换行失败的历史实现（嵌套 Widget 堆叠、ListPanel ItemTemplate、固定高度列）全部删除，避免留下两条渲染路径。
+
+证据：`TestResults/_tmp/panel-look/crop8.png`、`crop9.png`（`CHRONICLE_HARNESS_SHOW_STATUS_PANEL=1` 的 visual-capture 会话，`captureFrame` 抓帧）。
+
+边界：仍是一张文本框，做不了真正的两栏布局、图标或状态色块；要那些效果需要引入 Gauntlet ListPanel + 行 VM 并在真机逐帧验证（本轮已证明这条路可以后置，不阻塞信息表达）。
 
 ## Contract 7.790 — 玩家保命键：ESC 暂停、K 接管、F 面板，在 Harness 运行中也生效
 

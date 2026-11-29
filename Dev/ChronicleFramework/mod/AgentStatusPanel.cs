@@ -23,6 +23,8 @@ internal static class ChronicleAgentStatusPanel
     private const string HarnessDetailVariable = "CHRONICLE_HARNESS_STATUS_DETAIL";
     private const string HarnessSnapshotPathVariable = "CHRONICLE_HARNESS_STATUS_SNAPSHOT_PATH";
     private static readonly InputKey[] DetailKeys = { InputKey.F6 };
+    private const string IdleHint = "F 面板 · F6 详细 / 简洁 · K 收回控制 · ESC 菜单暂停 · F9 结束";
+    private const int ValueWidth = 44;
     private static ChronicleAgentStatusVM _viewModel;
     private static GauntletLayer _gauntletLayer;
     private static GlobalLayer _globalLayer;
@@ -139,15 +141,28 @@ internal static class ChronicleAgentStatusPanel
         return false;
     }
 
+    internal static void RefreshNow()
+    {
+        if (_viewModel is null) return;
+        RefreshFromSnapshot();
+    }
+
     private static void RefreshFromSnapshot()
     {
         if (_viewModel is null) return;
         try
         {
             var path = ChronicleLiveStatusPath();
-            if (!File.Exists(path)) { _viewModel.Title = "AI 待机"; _viewModel.Body = BuildMissingBody(); return; }
+            if (!File.Exists(path))
+            {
+                _viewModel.Title = "Chronicle · AI 待机";
+                _viewModel.Body = BuildMissingBody();
+                return;
+            }
             var snapshot = JObject.Parse(File.ReadAllText(path));
-            _viewModel.Title = _viewModel.IsDetailed ? BuildDetailedTitle(snapshot) : DescribeRunState(Text(snapshot, "status"));
+            _viewModel.Title = _viewModel.IsDetailed
+                ? BuildDetailedTitle(snapshot)
+                : "Chronicle · " + DescribeRunState(Text(snapshot, "status"));
             _viewModel.Body = _viewModel.IsDetailed ? BuildDetailedBody(snapshot) : BuildNormalBody(snapshot);
         }
         catch (Exception exception)
@@ -164,20 +179,26 @@ internal static class ChronicleAgentStatusPanel
 
     internal static string BuildMissingBody() =>
         string.Join(Environment.NewLine,
-            "当前没有运行中的 Agent。F10 用于 AI 接管 / 交还控制。",
-            "F10 启动 AI 并接管控制 · F7 显示或隐藏本面板 · F6 切换详细 / 简洁");
+            "AI 未在运行。",
+            "按 F10 让 AI 接管当前战役。",
+            "",
+            IdleHint);
 
+    // The card only carries what the map UI cannot tell the player: what the agent is doing right now,
+    // why it believes that, and where the current goal stands. Gold, troops and the map day are already
+    // on screen natively, so repeating them here only adds noise.
     internal static string BuildNormalBody(JObject root)
     {
         var progress = Object(root, "progress");
-        var lines = new[]
+        var lines = new List<string>
         {
-            "正在做：" + Fallback(Text(root, "phase")),
-            "思考：" + Trim(Text(root, "thinking"), 120),
-            "进度：金币 " + Number(progress, "gold") + " · 声望 " + Number(progress, "renown") + " · 队伍 " + Number(progress, "members") + " 人",
-            "位置：" + Fallback(Text(progress, "gameState")) + MenuLabel(Text(progress, "menuId")),
-            "目标：" + Trim(Text(progress, "focus"), 90),
-            "F7 隐藏 · F6 详细模式 · F10 接管 / 交还 · F9 结束 Agent"
+            "正在做   " + Trim(Fallback(Text(root, "phase")), 40),
+            "",
+            "理由     " + Trim(Text(root, "thinking"), 42),
+            "",
+            "目标     " + Trim(Text(progress, "focus"), 42),
+            "",
+            "F6 详细 · F 隐藏 · K 收回控制 · F9 结束"
         };
         return string.Join(Environment.NewLine, lines);
     }
@@ -189,51 +210,47 @@ internal static class ChronicleAgentStatusPanel
         var debug = Object(root, "debug");
         var lines = new List<string>
         {
-            "阶段：" + Fallback(Text(root, "phase")),
-            "决策：" + Trim(debug?["decision"]?.ToString(Newtonsoft.Json.Formatting.None), 240),
-            "目标：" + Fallback(Text(root, "objectiveId")),
-            "模型：" + Fallback(Text(root, "modelId")) + " · token " + Raw(budget, "promptTokens") + "+" + Raw(budget, "completionTokens") + " · 缓存命中 " + Raw(budget, "promptCacheHitTokens") + " / 未命中 " + Raw(budget, "promptCacheMissTokens"),
-            "目录：" + Raw(budget, "allowedActionCount") + " 个动作 / " + Raw(budget, "allowedControlCount") + " 个控制",
-            "请求：" + Raw(debug, "requestBytes") + " 字节 · 观察 " + Raw(debug, "observationBytes") + " 字节 · 提示 " + Raw(debug, "systemPromptBytes") + " 字节",
-            "原生：" + Fallback(Text(progress, "gameState")) + MenuLabel(Text(progress, "menuId")) + " · 战役日 " + Number(progress, "campaignDay"),
-            "可用动作：" + DescribeActions(debug?["allowedActions"]),
-            "状态：" + Fallback(Text(root, "status")) + " · 保持原因：" + Fallback(Text(root, "holdReason")),
-            "失败码：" + (Text(root, "failureCode") ?? "无") + AttentionSuffix(Text(root, "attention")),
-            "运行：" + Fallback(Text(root, "runId")) + " · " + Fallback(Text(root, "utc")),
-            "F6 返回简洁模式 · F7 隐藏 · F10 接管 / 交还 · F9 结束 Agent"
+            "阶段   " + Trim(Fallback(Text(root, "phase")), 40),
+            "原生   " + Fallback(Text(progress, "gameState")) + MenuLabel(Text(progress, "menuId")) + HoldSuffix(Text(root, "holdReason")),
+            "",
+            "模型   " + Trim(Fallback(Text(root, "modelId")), 32),
+            "Token  " + Raw(budget, "promptTokens") + " + " + Raw(budget, "completionTokens"),
+            "动作   " + Raw(budget, "allowedActionCount") + " / 控制 " + Raw(budget, "allowedControlCount"),
+            "失败码 " + Fallback(Text(root, "failureCode")) + AttentionSuffix(Text(root, "attention")),
+            "",
+            "决策   " + Trim(debug?["decision"]?.ToString(Newtonsoft.Json.Formatting.None), 52),
+            "",
+            "F6 简洁 · F 隐藏 · K 收回控制 · F9 结束"
         };
         return string.Join(Environment.NewLine, lines);
     }
 
+    private static string Rule(string _) => "──────────────────────────────";
 
-    private static string BuildDetailedTitle(JObject root) =>
-        "调试视图 · " + Fallback(Text(root, "scope") ?? Text(root, "status"));
+    // A fixed label column keeps every value at the same x offset, which is what makes the card readable.
+    private static string Row(string label, string value)
+    {
+        var padded = label.Length >= 6 ? label : label + new string(' ', 6 - label.Length);
+        return "  " + padded + "  " + Trim(value, ValueWidth);
+    }
+
+    internal static string BuildDetailedTitle(JObject root) => "Chronicle · 详细 · " + Fallback(Text(root, "status"));
 
     private static string DescribeRunState(string? status) => status switch
     {
-        "held" => "AI 已暂停 · 等待玩家交还控制",
-        "resuming" => "AI 已恢复 · 继续决策",
-        "provider-failure" => "AI 运行中 · 等待重试",
-        _ => "AI 运行中 · 观察与决策"
+        "held" => "已暂停 · 等你交还控制",
+        "resuming" => "已恢复 · 继续决策",
+        "provider-failure" => "运行中 · 等待重试",
+        _ => "运行中"
     };
+
+    private static string HoldSuffix(string? holdReason) =>
+        string.IsNullOrWhiteSpace(holdReason) ? string.Empty : " · 保持 " + holdReason;
 
     private static string AttentionSuffix(string? attention) =>
         string.IsNullOrWhiteSpace(attention) || attention == "none" ? string.Empty : "（" + attention + "）";
 
-    private static string DescribeActions(JToken? actions)
-    {
-        if (actions is not JArray array) return "—";
-        var names = new List<string>();
-        foreach (var action in array)
-        {
-            var name = action?["action"]?.Value<string>();
-            if (!string.IsNullOrWhiteSpace(name)) names.Add(name!);
-            if (names.Count >= 8) break;
-        }
-        return names.Count == 0 ? "（无）" : string.Join(", ", names);
-    }
-
-    private static string MenuLabel(string? menuId) => string.IsNullOrWhiteSpace(menuId) ? string.Empty : " / 菜单 " + menuId;
+    private static string MenuLabel(string? menuId) => string.IsNullOrWhiteSpace(menuId) ? string.Empty : " / " + menuId;
 
     private static JObject? Object(JObject? root, string name) => root?[name] as JObject;
 
@@ -275,7 +292,7 @@ internal sealed class ChronicleAgentStatusGlobalLayer : GlobalLayer
 // The panel never takes focus or blocks input: it is a read-only window into the agent.
 internal sealed class ChronicleAgentStatusVM : ViewModel
 {
-    private string _title = "AI 待机";
+    private string _title = "Chronicle · AI 待机";
     private string _body = ChronicleAgentStatusPanel.BuildMissingBody();
     private bool _isDetailed;
     private bool _isPanelOpen;
@@ -311,7 +328,8 @@ internal sealed class ChronicleAgentStatusVM : ViewModel
         {
             if (_isDetailed == value) return;
             _isDetailed = value;
-            OnPropertyChanged(nameof(Body));
+            OnPropertyChanged(nameof(IsDetailed));
+            ChronicleAgentStatusPanel.RefreshNow();
         }
     }
 

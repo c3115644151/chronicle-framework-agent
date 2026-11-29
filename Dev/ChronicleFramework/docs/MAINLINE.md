@@ -1,3 +1,5 @@
+契约 7.791 事实：mod 构建此前只输出 DLL，`module/**` 从未同步到游戏模块目录，所以改 `GUI/Prefabs/ChronicleAgentStatus.xml` 对真机零效果；csproj 新增 `SyncChronicleModuleResources`（AfterTargets=Build，SkipUnchangedFiles）后 prefab 才真正生效。面板正文改单文本卡片（600 宽、行距 9、标签固定缩进），并删掉金币/队伍/战役日这类原生 UI 已显示的信息。
+
 契约 7.790 真机证据（Harness 输入锁开启下）：`harnessOpenMapEscapeMenu` 后 `agent-control.json` 变 `{"hold":true,"reason":"escape-menu"}`、`escapeMenuOpen=True`；状态面板打出 `agent-status-panel-ready` 与 `agent-status-panel-auto-shown`。未验证：`Input.PressKey` 在本构建不让 `Input.IsKeyDown/IsKeyPressed` 变真，所以 K/F 的物理按键路径没有自动化证据。
 
 契约 7.790 事实：玩家保命键在 Harness 运行中也生效——`PlayerInputWhitelist` 补 `K`、`F`；`PollFailsafeTakeoverKey()` 用 K 边沿切换 `_playerTakeover` 并写 `player-takeover` hold；`SyncControlHold` 不再对 Harness 早退，ESC 菜单期间写 `escape-menu` hold；状态面板 `OpenKeys` 加 `F`。hold 的消费方是 `agenthost/AgentHostControlHold.WaitWhileHeldAsync`，它在每个非 `state` 原生动作前轮询 `agent-control.json`，所以暂停发生在"下一个动作之前"，`state` 读取与面板刷新不受影响。

@@ -2,11 +2,11 @@
   <!-- Card surface for the in-game agent panel. 9-sliced blank sprite keeps the card crisp at any size. -->
   <Brush Name="ChronicleAgentStatus.Card">
     <Layers>
-      <BrushLayer Name="Default" Sprite="BlankWhiteSquare_9" Color="#0B1118F2" />
+      <BrushLayer Name="Default" Sprite="BlankWhiteSquare_9" Color="#0D141CF2" />
     </Layers>
     <Styles>
       <Style Name="Default">
-        <BrushLayer Name="Default" AlphaFactor="0.94" />
+        <BrushLayer Name="Default" AlphaFactor="0.95" />
       </Style>
     </Styles>
   </Brush>
@@ -15,14 +15,44 @@
       <BrushLayer Name="Default" Sprite="BlankWhiteSquare_9" Color="#C8A24DFF" />
     </Layers>
   </Brush>
+  <Brush Name="ChronicleAgentStatus.Divider">
+    <Layers>
+      <BrushLayer Name="Default" Sprite="BlankWhiteSquare_9" Color="#3A4A5CFF" />
+    </Layers>
+  </Brush>
   <Brush Name="ChronicleAgentStatus.Title" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left">
     <Styles>
-      <Style Name="Default" FontSize="26" FontColor="#E8C86AFF" TextOutlineAmount="0.12" TextGlowRadius="3" TextGlowColor="#000000FF" />
+      <Style Name="Default" FontSize="24" FontColor="#E8C86AFF" TextOutlineAmount="0.14" TextGlowRadius="4" TextGlowColor="#000000FF" />
     </Styles>
   </Brush>
-  <Brush Name="ChronicleAgentStatus.Text" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left">
+  <Brush Name="ChronicleAgentStatus.Status" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left">
     <Styles>
-      <Style Name="Default" FontSize="21" FontColor="#EFE6D6FF" TextOutlineAmount="0.1" TextGlowRadius="2" TextGlowColor="#000000FF" LineSpacing="1" />
+      <Style Name="Default" FontSize="17" FontColor="#9FB4C9FF" TextOutlineAmount="0.1" TextGlowRadius="2" TextGlowColor="#000000FF" />
+    </Styles>
+  </Brush>
+  <Brush Name="ChronicleAgentStatus.Label" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left">
+    <Styles>
+      <Style Name="Default" FontSize="17" FontColor="#8296AAFF" TextOutlineAmount="0.08" TextGlowRadius="1" TextGlowColor="#000000FF" />
+    </Styles>
+  </Brush>
+  <Brush Name="ChronicleAgentStatus.Value" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left">
+    <Styles>
+      <Style Name="Default" FontSize="19" FontColor="#F4EDE0FF" TextOutlineAmount="0.08" TextGlowRadius="1" TextGlowColor="#000000FF" />
+    </Styles>
+  </Brush>
+  <Brush Name="ChronicleAgentStatus.TextBody" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left">
+    <Styles>
+      <Style Name="Default" FontSize="19" FontColor="#EDE4D6FF" TextOutlineAmount="0.1" TextGlowRadius="2" TextGlowColor="#000000FF" LineSpacing="9" />
+    </Styles>
+  </Brush>
+  <Brush Name="ChronicleAgentStatus.Detail" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left">
+    <Styles>
+      <Style Name="Default" FontSize="16" FontColor="#A9BACBFF" TextOutlineAmount="0.08" TextGlowRadius="1" TextGlowColor="#000000FF" LineSpacing="4" />
+    </Styles>
+  </Brush>
+  <Brush Name="ChronicleAgentStatus.Hint" Font="FiraSansExtraCondensed-Regular" TextHorizontalAlignment="Left">
+    <Styles>
+      <Style Name="Default" FontSize="15" FontColor="#6E8095FF" TextOutlineAmount="0.06" TextGlowRadius="1" TextGlowColor="#000000FF" LineSpacing="2" />
     </Styles>
   </Brush>
 </Brushes>

@@ -108,6 +108,16 @@
       <Private>false</Private>
     </Reference>
   </ItemGroup>
+  <ItemGroup>
+    <!-- The module folder is the game-facing half of the mod (prefabs, brushes, ModuleData, SubModule.xml).
+         Without this sync a build only replaced the DLL and the game kept loading stale UI XML. -->
+    <ChronicleModuleResource Include="module\**\*" />
+  </ItemGroup>
+  <Target Name="SyncChronicleModuleResources" AfterTargets="Build">
+    <Copy SourceFiles="@(ChronicleModuleResource)"
+          DestinationFiles="@(ChronicleModuleResource->'$(ChronicleGameRoot)\Modules\ChronicleFramework\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
   <Target Name="ValidateChronicleGameRoot" BeforeTargets="ResolveReferences">
     <Error Condition="'$(ChronicleGameRoot)' == ''" Text="Set ChronicleGameRoot to the Bannerlord 1.4.8 installation path." />
     <Error Condition="!Exists('$(ChronicleGameRoot)\bin\Win64_Shipping_Client\TaleWorlds.CampaignSystem.dll')" Text="Configured ChronicleGameRoot does not contain the Bannerlord campaign assemblies." />

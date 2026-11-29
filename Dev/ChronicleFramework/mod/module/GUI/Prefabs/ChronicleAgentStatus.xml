@@ -1,19 +1,20 @@
 <Prefab>
-  <Constants>
-  </Constants>
   <Window>
     <Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent">
       <Children>
-        <BrushWidget WidthSizePolicy="Fixed" HeightSizePolicy="CoverChildren" SuggestedWidth="640"
-                     HorizontalAlignment="Right" VerticalAlignment="Top" MarginRight="26" MarginTop="150"
+        <BrushWidget WidthSizePolicy="Fixed" HeightSizePolicy="CoverChildren" SuggestedWidth="600"
+                     HorizontalAlignment="Right" VerticalAlignment="Top" MarginRight="26" MarginTop="140"
                      Brush="ChronicleAgentStatus.Card" IsVisible="@IsVisible">
           <Children>
             <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="CoverChildren"
-                        MarginLeft="18" MarginRight="18" MarginTop="14"
+                        MarginLeft="24" MarginRight="24" MarginTop="16"
                         Brush="ChronicleAgentStatus.Title" Text="@Title" TextHorizontalAlignment="Left" />
+            <BrushWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="1"
+                         MarginLeft="24" MarginRight="24" MarginTop="50"
+                         Brush="ChronicleAgentStatus.Divider" />
             <TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="CoverChildren"
-                        MarginLeft="18" MarginRight="18" MarginTop="4" MarginBottom="14"
-                        Brush="ChronicleAgentStatus.Text" Text="@Body" TextHorizontalAlignment="Left" />
+                        MarginLeft="24" MarginRight="24" MarginTop="62" MarginBottom="16"
+                        Brush="ChronicleAgentStatus.TextBody" Text="@Body" TextHorizontalAlignment="Left" />
           </Children>
         </BrushWidget>
       </Children>
