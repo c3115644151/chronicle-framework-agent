@@ -2321,6 +2321,35 @@ A0/A30/A60: day=91077.375, moving=False, tc=StoppablePlay   （仍然完全不�
 - `AgentHostHarnessProgressTrace.RecordObjectiveSubflowResult` 与 `AgentHostRuntimeProgressLog.RecordObjectiveSubflowResult` 都补上 `renownBefore`/`renownAfter`/`renownDelta`/`playerOutcome`/`battleState`；`AgentHostRuntimeProgressLog` 的 provider 决策摘要补 `activeStateDisabledByUser`/`activeStateDisableHolder`。这样不必再依赖整份循环 JSON 才能判断一场战斗是否真的加声望、以及地图是否被暂停请求 idled。
 - 真机收据（TestResults/20261129-082901，160 决策）：companions `completed`（24 动作）、partySize 两腿分别 103/0 动作后 `party-capacity-blocked-until-renown`、renown `host-stop-requested` 且 `renownBefore=renownAfter=20`、`playerOutcome=unknown`——即这一轮没有发生"赢得战斗并加声望"。已知未解：renown 的 30 点缺口需要约 25 场胜利，160 决策与当前墙钟装不下，`partySize` 单腿 103 个原生动作也在吃掉预算。
 - `--provider-self-test` EXIT=0。
+### 7.788 补充：一场赢得战斗的声望增量实测
+
+零模型探针 `TestResults/_tmp/probe-renown-battle.ps1`（`CHRONICLE_HARNESS_MODE=visual-battle-fixture`，存档 `ChronicleW7P-manual-20261101-eyc-complete`）：
+
+- 起始 renown **76.146**、金 2277、队伍 25 人；
+- `pursue chronicle_harness_looters` → 遭遇（19 人）→ `dialogueSelect common_encounter_ultimatum` → `menuSelect encounter/str_order_attack` → `battleSkip` → 原生结算 `AttackerVictory`、`playerRetreated=false`、队伍 25→23；
+- `battleFinish` 之后 `renown 76.146 → 78.31`，即一场胜利 **+2.164** 声望（战役日 91179.21）。
+
+结论：40 点声望缺口约需 12 到 14 场胜利，说明 Renown 目标在机制上可完成；真正的限制是决策/墙钟预算与“先解 renown 才能升 partySize”的顺序，而不是声望来源本身。附注：本场 `partyTakeAll -LootType members` 被拒（战利品为 fixture 播种，不参与结论）。
+
+### 7.788 补充二：600 决策长跑里 renown 腿在城镇门口空转（真机证据）
+
+TestResults/20261129-085227（`run-deterministic-eyc-long.ps1`，600 决策上限，确定性 provider）：
+
+- companions `completed`（195 决策 / **380** 原生动作，全部耗在跨城找流浪者）
+- partySize 第一腿 104 动作后 `party-capacity-blocked-until-renown`，之后多次 0 动作直接返回
+- gold `completed`（一次原生卖出）
+- renown 两腿各 50 个动作，`renownBefore=renownAfter=20`、`playerOutcome=unknown`——**没有打成任何一场战斗**
+- 收尾 `recruitment-loop-failed`（`native-command-timeout`，772 动作 / 34 决策）
+
+renown 腿的逐决策序列（同一段 51 个决策）暴露出真正的循环：`menuSelect{town_leave}` → `move{SettlementId: town_EW2}` → `menuSelect{town_leave}` → `move{…town_EW2}` …… 反复 25 次，`campaignDay` 全程 91078.375、`partyIsMoving=false`，而 `town_leave` 那一步的观察里 `encounterActive=true`、`encounteredPartyId=town_EW2`。即：队伍在城镇门口被"与定居点的 encounter"卡住，离开菜单并没有把 encounter 收干净，`move` 于是每次都回到同一座城，时间也不推进。
+
+下一增量（按此证据，不猜）：
+1. hunt 目标轮转要排除"刚离开的那座城"（`lastHuntSettlementId`），现在的"全搜过后清空重扫"会立刻又选中同一座城；
+2. 查清 mod 侧 `encounterActive`/`PlayerEncounter.IsActive` 与 "离开定居点菜单" 的关系，让离开城镇后 encounter 真正结束，再发 `move`。
+
+
+
+
 
 ## Contract 7.787 — 地图 idled 的真因是 GameStateManager 的暂停请求；EYC 首次在同一轮里跑出旅行与战斗
 
