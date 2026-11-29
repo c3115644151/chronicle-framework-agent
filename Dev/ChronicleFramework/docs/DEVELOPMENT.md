@@ -1,6 +1,6 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.794
+Contract version: 7.795
 
 ## Contract 7.747 — Host 有界驱动 Mission 会话（首次真机走通遭遇对话）
 
@@ -2312,6 +2312,17 @@ A0/A30/A60: day=91077.375, moving=False, tc=StoppablePlay   （仍然完全不�
 ```
 
 一次变更只推进一个验收层或一个消费者。新 API 先 Probe；行为代码先只读；写入原版状态前必须有基线、回滚和回归测试。
+
+## Contract 7.795 — 城镇交易切片拿到第一条通过的真机收据
+
+收据：`TestResults/20261130-052724-deterministic-towntrade-eval-ChronicleEycDev-opening-20261126`（确定性 provider、真机、`Passed=true`、`fixtureUnchanged`），11 决策 / 6 原生动作 / 1 次原生买入（`grain` × 1，25 金，玩家 1000→975、商人 46208→46233、市场 59→58、玩家物品 1→2），交易瞬间 `campaignDayBefore == campaignDayAfter`，视觉覆盖 1.0。
+
+过程中修掉两处"切片永远过不了"的判据缺陷（都属于验收脚本，不属于执行路径）：
+
+1. **缺少专属分支**：`-TownTradeFromStoryMode` 原先落进通用 "Native movement arrival" 判定，要求 `move` + 自然时间推进，而切片设计是"城内起步 + 交易瞬间不动时钟"，两者互斥。已加专属断言块（`AcceptanceSlice`、`TownTradeVerified`、`purchasedAmount>=1`、`commitCount/marketEntryCount/draftCount==1`、决策 3~30、无时钟动作、source/visual/cleanup）。
+2. **提供者来源断言用了不存在的标签**：分支要求 `ModelConfigurationSource -ceq 'harness-mcm-profile-fixture'`，但 visual-capture 下 mod 会在启动请求里发送 harness 播种的 MCM 起始配置，Host 如实报告 `mcm-start-request`——历史上所有这类切片收据都是 `mcm-start-request`，也就是说这条断言从未成立过。改为"接受两种 harness 自有来源 + 模型 id 必须等于本次 harness 配置的模型"，既排除用户残留的 MCM 设置，也不再要求一个不会出现的标签。
+
+其余同党断言（gold sale / autonomy / captivity / planner / battle）仍是旧标签，属于同一类缺陷；本轮只修被 #143 验收直接使用的那一条，其余记为后续（`docs/MAINLINE.md` 未决项）。
 
 ## Contract 7.794 — 追击有墙钟上限；慢原生命令会留证据
 
