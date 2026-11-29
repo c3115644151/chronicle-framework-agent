@@ -101,6 +101,7 @@ internal static class ProviderContractSelfTest
         results.AddRange(AgentHostHarnessProgressTrace.RunContractSelfTests());
     results.AddRange(AgentHostLiveStatus.RunContractSelfTests());
         results.AddRange(AgentHostControlHold.RunContractSelfTests());
+        results.AddRange(AgentHostExperience.RunContractSelfTests());
         results.AddRange(AgentHostRuntimeProgressLog.RunContractSelfTests());
         results.AddRange(AgentHostNativeInquiryResolution.RunContractSelfTests());
         var villageQuestPrompt = AgentHostDecisionCycle.VillageToolsQuestSystemPrompt;

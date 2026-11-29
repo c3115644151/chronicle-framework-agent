@@ -1,6 +1,6 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.791
+Contract version: 7.792
 
 ## Contract 7.747 — Host 有界驱动 Mission 会话（首次真机走通遭遇对话）
 
@@ -2312,6 +2312,28 @@ A0/A30/A60: day=91077.375, moving=False, tc=StoppablePlay   （仍然完全不�
 ```
 
 一次变更只推进一个验收层或一个消费者。新 API 先 Probe；行为代码先只读；写入原版状态前必须有基线、回滚和回归测试。
+
+## Contract 7.792 — 经验记忆第一层：真的跑过的路线才写，规划器读聚合结果
+
+DESIGN §12 的第一阶段落地。目标不是"给模型塞一段自传"，而是让规划器知道**这条路在本战役里跑过、结果如何**。
+
+改动：
+
+- 新增 `agenthost/AgentHostExperience.cs`：`agent-experience.jsonl` 追加式存储，一行一条 (`objectiveId, status, termination, failureCode, actionsExecuted, decisions, renownDelta, situationKey`)。
+  - 写入门槛 `BuildEntry(objectiveId, payload)`：没有 `objectiveId`、没有 `status`、或 `actionsExecuted <= 0` 一律不写——被跳过、被判定不可用的目标不产生经验。
+  - `situationKey = objectiveId|gameState|menuId`，并且容忍三种状态形状（扁平 context / `state.context` / 整包响应），避免同一条路线因调用方不同而分裂成两个键。
+  - `Aggregate` 按目标聚合 attempts/completed/interrupted/failed/平均决策数/最近失败码；`BuildPlannerLines` 在 600 字符预算内输出短句，超预算直接停止（不截断半行）。
+  - 根目录解析 `ResolveRoot()`：`CHRONICLE_EXPERIENCE_ROOT` > `CHRONICLE_HARNESS_TEMP` > 持久 `AgentRuns/ChronicleAgent`。Harness 轮次的经验落在该轮目录（评估之间互不继承），交互轮次落在持久目录（跨局累积）。
+  - `CHRONICLE_DISABLE_EXPERIENCE_MEMORY=1` 可整体关闭。
+- 接线两处：`AgentHostHarnessProgressTrace.RecordObjectiveSubflowResult` 在 **harness 门禁之前** 写（否则真实交互轮永远不会记忆）；`AgentHostTownTradeLoop` 在买入成功返回前写 `townTrade`。
+- 规划器：`AgentHostEstablishYourClanGoalLoop` 的目标选择请求里新增 `observation.state.pastExperience`。
+- 自测 `experience-store-keeps-only-real-runs-and-feeds-a-budgeted-planner-memory` 覆盖：空目录读空、写入门槛正反例、两种状态形状的 situationKey、聚合数值、预算停止；门禁断言 store 文件/键/harness 根/两处接线/planner 字段都在。
+
+真机证据（`TestResults/20261130-033954-deterministic-towntrade-eval-ChronicleEycDev-opening-20261126`，`Passed=true`）：轮次目录里生成 `AgentHostCampaignRun-01/Temp/agent-experience.jsonl`，内容为
+`{"objectiveId":"townTrade","status":"completed","actionsExecuted":10,"decisions":11,...,"situationKey":"townTrade|unknown-state|no-menu"}`。
+其中 `situationKey` 的 unknown 形状已由随后的形状容错修掉，并由自测锁定为 `townTrade|MapState|town`。
+
+未验证：规划器**真的按经验改主意**——确定性 provider 不读提示，本轮只能证明"经验被写出、能被检索、能出现在请求里"，不能证明"决策变好"。真实模型 A/B（memory off/on 的决策数与首次成功用时）留作下一阶段，结论未出前不写进能力声明。
 
 ## Contract 7.791 — 面板先修"看不见的根因"：构建从不部署 module 资源；正文重排并删掉原生已显示的信息
 

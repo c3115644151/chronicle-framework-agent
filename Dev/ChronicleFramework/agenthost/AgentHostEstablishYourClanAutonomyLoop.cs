@@ -1661,11 +1661,18 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                     }
                     var freeMap = IsFreeMapForObjectiveReplan(failedState.RootElement);
                     var childFailureCode = ReadString(child, "failureCode");
+                    // A paused settlement move interrupted by a Bandit that is still in sight is not
+                    // "an interruption that already cleared": the encounter does not exist yet, so the
+                    // generic replan below would only send the party back into the same Bandit.
+                    var visibleBanditPursuitPending =
+                        string.Equals(childFailureCode, AgentHostNativeMapMovementMonitor.FailureCode, StringComparison.Ordinal) &&
+                        banditPursuitSimulationCount < MaxBanditPursuitSimulations &&
+                        HasVisibleHostileBandit(failedState.RootElement);
 
                     // By the time the parent re-reads Native state the encounter that interrupted the child
                     // can already be gone (the party left, or Native closed it). Treating that as a fatal
                     // objective failure killed the whole run; the objective is still reachable, so replan.
-                    if (IsEncounterInterruptionTermination(termination) && freeMap &&
+                    if (IsEncounterInterruptionTermination(termination) && freeMap && !visibleBanditPursuitPending &&
                         AgentHostEstablishYourClanGoalLoop.HasActiveQuest(failedState.RootElement))
                     {
                         // The cap is a no-progress guard: an interruption that still moved the objective

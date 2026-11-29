@@ -534,6 +534,20 @@ if ($agentHostCampaignLoopEvaluationSource -notmatch '\[switch\]\$FixtureOpponen
 }
 $agentHostLiveStatusPath = Join-Path $agentHostRoot 'AgentHostLiveStatus.cs'
 $agentStatusPanelPath = Join-Path $modRoot 'AgentStatusPanel.cs'
+# Memory: the agent's own experience store must exist, be written by the objective recorder, and reach the
+# planner. These are wiring assertions; the store's own behaviour is covered by Host self-tests.
+$experienceSource = Get-Content (Join-Path (Join-Path $modRoot '..') 'agenthost/AgentHostExperience.cs') -Raw -Encoding UTF8
+$progressTraceSource = Get-Content (Join-Path (Join-Path $modRoot '..') 'agenthost/AgentHostHarnessProgressTrace.cs') -Raw -Encoding UTF8
+$goalLoopSource = Get-Content (Join-Path (Join-Path $modRoot '..') 'agenthost/AgentHostEstablishYourClanGoalLoop.cs') -Raw -Encoding UTF8
+$townTradeLoopSource = Get-Content (Join-Path (Join-Path $modRoot '..') 'agenthost/AgentHostTownTradeLoop.cs') -Raw -Encoding UTF8
+if ($experienceSource -notmatch 'agent-experience\.jsonl' -or
+    $experienceSource -notmatch 'BuildSituationKey' -or
+    $experienceSource -notmatch 'CHRONICLE_HARNESS_TEMP' -or
+    $progressTraceSource -notmatch 'AgentHostExperience\.Record\(objectiveId, result\)' -or
+    $townTradeLoopSource -notmatch 'AgentHostExperience\.Record\("townTrade"' -or
+    $goalLoopSource -notmatch 'pastExperience') {
+    throw 'Contract 7.792 requires one experience store written by every finished objective subflow and read by the objective planner.'
+}
 $agentStatusPrefabPath = Join-Path (Join-Path (Join-Path (Join-Path $modRoot 'module') 'GUI') 'Prefabs') 'ChronicleAgentStatus.xml'
 if (-not (Test-Path -LiteralPath $agentHostLiveStatusPath -PathType Leaf) -or
     -not (Test-Path -LiteralPath $agentStatusPanelPath -PathType Leaf) -or

@@ -277,6 +277,9 @@ internal static class AgentHostEstablishYourClanGoalLoop
                     ["questId"] = QuestId,
                     ["title"] = ReadString(data, "title"),
                     ["objectiveSnapshot"] = snapshot.DeepClone(),
+                    // What earlier runs actually produced, so the planner does not re-plan a route that
+                    // already failed in this campaign for the same reason.
+                    ["pastExperience"] = AgentHostExperience.BuildPlannerLines(AgentHostExperience.ReadAll()),
                     ["nativeProgressionContext"] = BuildNativeProgressionContext(observedNativeState)
                 }
             },

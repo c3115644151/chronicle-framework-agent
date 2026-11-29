@@ -217,6 +217,8 @@ internal static class AgentHostHarnessProgressTrace
     internal static void RecordObjectiveSubflowResult(string objectiveId, JsonObject result)
     {
         AgentHostRuntimeProgressLog.RecordObjectiveSubflowResult(objectiveId, result);
+        // Recorded before the harness gate: an interactive run must remember its routes as well.
+        AgentHostExperience.Record(objectiveId, result);
         var harnessMode = Environment.GetEnvironmentVariable("CHRONICLE_HARNESS_MODE");
         if (!string.Equals(harnessMode, "visual-capture", StringComparison.Ordinal) &&
             !string.Equals(harnessMode, "agent-host-lifecycle-test", StringComparison.Ordinal)) return;

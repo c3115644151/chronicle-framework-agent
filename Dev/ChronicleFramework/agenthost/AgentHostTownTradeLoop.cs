@@ -1243,7 +1243,7 @@ internal static class AgentHostTownTradeLoop
         int maxPurchaseUnits)
     {
         var amount = ReadInt(buyReceipt, "amount", 0);
-        return new JsonObject
+        var result = new JsonObject
         {
             ["status"] = "completed",
             ["resultKind"] = "town-trade-buy",
@@ -1279,6 +1279,16 @@ internal static class AgentHostTownTradeLoop
             },
             ["trace"] = ledger.Trace.DeepClone()
         };
+        // A finished trade route is real experience: the planner should know this profile already works.
+        AgentHostExperience.Record("townTrade", new JsonObject
+        {
+            ["status"] = "completed",
+            ["termination"] = "one-native-buy-otherinventory-goods-and-gold-inverse-verified",
+            ["actionsExecuted"] = ReadInt(result, "actionsExecuted", 0),
+            ["decisions"] = ReadInt(result, "decisions", 0),
+            ["nativeStateAfter"] = finalNative.DeepClone()
+        });
+        return result;
     }
 
     internal static IReadOnlyList<object> RunContractSelfTests()

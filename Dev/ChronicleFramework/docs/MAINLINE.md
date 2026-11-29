@@ -1,3 +1,5 @@
+契约 7.792 事实：`agenthost/AgentHostExperience.cs` 落地经验记忆第一层——`agent-experience.jsonl` 只写"真的执行过原生动作"的子流程（`actionsExecuted > 0`），`situationKey = objective|gameState|menu` 且容忍三种状态形状；`Aggregate`/`BuildPlannerLines` 输出 600 字符预算内的聚合句；根目录优先级 `CHRONICLE_EXPERIENCE_ROOT` > `CHRONICLE_HARNESS_TEMP` > 持久 AgentRuns。记录点在 harness 门禁之前（交互轮也记忆），规划器请求新增 `observation.state.pastExperience`。真机证据 TestResults/20261130-033954 里生成 `townTrade|completed|actions=10|decisions=11` 的一行。
+
 契约 7.791 事实：mod 构建此前只输出 DLL，`module/**` 从未同步到游戏模块目录，所以改 `GUI/Prefabs/ChronicleAgentStatus.xml` 对真机零效果；csproj 新增 `SyncChronicleModuleResources`（AfterTargets=Build，SkipUnchangedFiles）后 prefab 才真正生效。面板正文改单文本卡片（600 宽、行距 9、标签固定缩进），并删掉金币/队伍/战役日这类原生 UI 已显示的信息。
 
 契约 7.790 真机证据（Harness 输入锁开启下）：`harnessOpenMapEscapeMenu` 后 `agent-control.json` 变 `{"hold":true,"reason":"escape-menu"}`、`escapeMenuOpen=True`；状态面板打出 `agent-status-panel-ready` 与 `agent-status-panel-auto-shown`。未验证：`Input.PressKey` 在本构建不让 `Input.IsKeyDown/IsKeyPressed` 变真，所以 K/F 的物理按键路径没有自动化证据。
