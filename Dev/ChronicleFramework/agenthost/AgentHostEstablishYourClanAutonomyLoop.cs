@@ -8,6 +8,9 @@ namespace ChronicleFramework.AgentHost;
 internal static class AgentHostEstablishYourClanAutonomyLoop
 {
     private const string QuestId = "rebuild_player_clan_storymode_quest";
+    // A pursuit that answers nothing must not be able to sit on the whole run: the last hang spent
+    // three and a half hours inside one decision while the child reported no Native action at all.
+    private static readonly TimeSpan MaxVisibleBanditPursuitWallClock = TimeSpan.FromMinutes(4);
     internal static readonly HashSet<string> InitiallyIntegratedObjectives = new(StringComparer.Ordinal) { "gold", "partySize", "renown", "companions" };
 
     internal delegate Task<JsonObject> ObjectiveExecutor(
@@ -1811,9 +1814,29 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                     {
                         banditPursuitSimulationCount++;
                         using var pursuitBattleRequest = await BuildCurrentBattleInterruptionRequestAsync(request, questDetailsClient, objectiveId, elapsed.Token);
-                        var pursuitBattle = await AgentHostBattleSimulationLoop.RunAsync(
-                            pursuitBattleRequest.RootElement, pursuitBattleClient, provider, ledger, elapsed.Token,
-                            recoverPlayerCaptivity: true);
+                        using var pursuitClock = CancellationTokenSource.CreateLinkedTokenSource(elapsed.Token);
+                        pursuitClock.CancelAfter(MaxVisibleBanditPursuitWallClock);
+                        var pursuitStopwatch = Stopwatch.StartNew();
+                        JsonObject pursuitBattle;
+                        try
+                        {
+                            pursuitBattle = await AgentHostBattleSimulationLoop.RunAsync(
+                                pursuitBattleRequest.RootElement, pursuitBattleClient, provider, ledger, pursuitClock.Token,
+                                recoverPlayerCaptivity: true);
+                        }
+                        catch (OperationCanceledException exception) when (!elapsed.Token.IsCancellationRequested)
+                        {
+                            ledger.Trace.Add(new JsonObject
+                            {
+                                ["stage"] = "visible-bandit-pursuit-wall-clock-exceeded",
+                                ["objectiveId"] = objectiveId,
+                                ["elapsedSeconds"] = Math.Round(pursuitStopwatch.Elapsed.TotalSeconds, 1),
+                                ["wallClockLimitSeconds"] = MaxVisibleBanditPursuitWallClock.TotalSeconds,
+                                ["decisionsSoFar"] = ledger.Decisions,
+                                ["exception"] = exception.GetType().Name
+                            });
+                            continue;
+                        }
                         AgentHostHarnessProgressTrace.RecordObjectiveSubflowResult("incidentBanditPursuitSimulation", pursuitBattle);
                         ledger.AdoptDelegated(pursuitBattle);
                         nativeActions += ReadInt(pursuitBattle, "actionsExecuted", 0);
@@ -1827,6 +1850,20 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                             ["playerOutcome"] = ReadString(pursuitBattle, "playerOutcome")
                         });
                         var pursuitCompleted = ReadString(pursuitBattle, "status") == "completed";
+                        // A child that cancels while the parent still holds budget is a fact worth recording: the
+                        // earlier run lost three and a half hours to a pursuit nobody could explain afterwards.
+                        ledger.Trace.Add(new JsonObject
+                        {
+                            ["stage"] = "visible-bandit-pursuit-attempt",
+                            ["objectiveId"] = objectiveId,
+                            ["elapsedSeconds"] = Math.Round(pursuitStopwatch.Elapsed.TotalSeconds, 1),
+                            ["childStatus"] = ReadString(pursuitBattle, "status"),
+                            ["childTermination"] = ReadString(pursuitBattle, "termination"),
+                            ["childDecisionCount"] = ReadInt(pursuitBattle, "decisions", 0),
+                            ["childActionsExecuted"] = ReadInt(pursuitBattle, "actionsExecuted", 0),
+                            ["pursuitClockCancelled"] = pursuitClock.IsCancellationRequested,
+                            ["parentClockCancelled"] = elapsed.Token.IsCancellationRequested
+                        });
                         ledger.Trace.Add(new JsonObject
                         {
                             ["stage"] = pursuitCompleted ? "objective-replanned-after-visible-bandit-pursuit" : "visible-bandit-pursuit-did-not-complete",

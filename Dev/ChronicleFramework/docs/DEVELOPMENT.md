@@ -1,6 +1,6 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.793
+Contract version: 7.794
 
 ## Contract 7.747 — Host 有界驱动 Mission 会话（首次真机走通遭遇对话）
 
@@ -2312,6 +2312,18 @@ A0/A30/A60: day=91077.375, moving=False, tc=StoppablePlay   （仍然完全不�
 ```
 
 一次变更只推进一个验收层或一个消费者。新 API 先 Probe；行为代码先只读；写入原版状态前必须有基线、回滚和回归测试。
+
+## Contract 7.794 — 追击有墙钟上限；慢原生命令会留证据
+
+起因是一条 3.5 小时无进展的 EYC 真机轮（`TestResults/20261129-223320`）：进度日志里 iteration 58 于 `14:35:58Z` 开始、iteration 59 直到 `18:06:16Z` 才出现，中间 **2 小时 30 分没有任何事件**，随后 11 条决策以 10 秒间隔跑完，子流程 `incidentBanditPursuitSimulation` 以 `actionsExecuted=0` 结束。更早 `TestResults/20261129-085227` 也是同类收尾（772 动作后 `native-command-timeout`）。
+
+两处改动，都是"把沉默变成证据"：
+
+1. **可见土匪追击有墙钟上限**（`agenthost/AgentHostEstablishYourClanAutonomyLoop.cs`）：新增 `MaxVisibleBanditPursuitWallClock = 4 分钟`，追击子流程用 `CancellationTokenSource.CreateLinkedTokenSource(elapsed.Token)` + `CancelAfter` 包住；超时写 trace `visible-bandit-pursuit-wall-clock-exceeded`（`elapsedSeconds`、`wallClockLimitSeconds`、`decisionsSoFar`、`exception`）后 `continue` 重规划。父循环已经靠既有 `MaxBanditPursuitSimulations=6` 限制次数，现在再加时间，二者互补。
+
+2. **慢原生命令留档**（`agenthost/NativeMailboxClient.cs`）：`SendAsync` 起一个秒表，命令在 20 秒以上才落盘 `native-slow-commands.jsonl`（`utc/action/status/elapsedSeconds/processId`），超时路径记为 `status="timeout"`。原先 70 次整 180 秒超时在收据里完全不可见，只能靠时间戳倒推。
+
+自测：`--provider-self-test` EXIT=0（追逐/信箱契约都未改动语义，仅新增有界性与诊断）。
 
 ## Contract 7.793 — 面板说人话；记忆只把"自验证成功"当能力；城镇交易切片有了自己的验收分支
 

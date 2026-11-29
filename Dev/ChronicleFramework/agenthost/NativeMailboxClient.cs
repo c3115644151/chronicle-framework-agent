@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -31,6 +32,9 @@ internal sealed class NativeMailboxClient : IAgentHostVillageToolsQuestNativeCli
         // the settlement travel that brings them into sight.
         "mapPartyTargets", "mapSettlementTargets", "move", "pursue", "dialogueSelect", "dialogueContinue", "menuSelect", "battleSkip", "battleFinish", "partyTakeAll", "partyLootTransferOne", "partyScreenDone", "inventoryTakeAll", "inventoryDone"
     };
+
+    internal const string SlowCommandFileName = "native-slow-commands.jsonl";
+    private static readonly TimeSpan SlowCommandThreshold = TimeSpan.FromSeconds(20);
 
     private readonly string _root;
     private readonly string _responseRoot;
@@ -1007,6 +1011,9 @@ internal sealed class NativeMailboxClient : IAgentHostVillageToolsQuestNativeCli
     {
         if (AgentHostControlHold.AppliesToAction(action))
             await AgentHostControlHold.WaitWhileHeldAsync(_root, cancellationToken).ConfigureAwait(false);
+        // Silence is the expensive failure mode: a Native command that nobody answers costs the full
+        // mailbox timeout and leaves no trace once the run is over. Slow commands are recorded.
+        var slowStopwatch = Stopwatch.StartNew();
         var commandId = "host-" + Guid.NewGuid().ToString("N");
         var commandPath = Path.Combine(_root, "command.json");
         var temporaryPath = commandPath + "." + commandId + ".tmp";
@@ -1045,11 +1052,13 @@ internal sealed class NativeMailboxClient : IAgentHostVillageToolsQuestNativeCli
                     var response = await ReadJsonAsync(responsePath, cancellationToken);
                     try { ValidateResponse(response.RootElement, commandId, action, status); }
                     catch { response.Dispose(); throw; }
+                    RecordSlowCommand(action, status, slowStopwatch.Elapsed);
                     return response;
                 }
                 await Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken);
             }
 
+            RecordSlowCommand(action, "timeout", slowStopwatch.Elapsed);
             throw new AgentHostException("native-command-timeout", $"The Native '{action}' command timed out.");
         }
         catch
@@ -1062,6 +1071,27 @@ internal sealed class NativeMailboxClient : IAgentHostVillageToolsQuestNativeCli
             try { if (File.Exists(temporaryPath)) File.Delete(temporaryPath); }
             catch (IOException) { }
         }
+    }
+
+    // Anything the Native side takes more than a few seconds to answer is a fact about the run, not noise:
+    // the twelve-thousand-second stall was seventy of these and nothing else was written down.
+    private void RecordSlowCommand(string action, string status, TimeSpan elapsed)
+    {
+        if (elapsed < SlowCommandThreshold) return;
+        try
+        {
+            var record = new JsonObject
+            {
+                ["utc"] = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture),
+                ["action"] = action,
+                ["status"] = status,
+                ["elapsedSeconds"] = Math.Round(elapsed.TotalSeconds, 1),
+                ["processId"] = _expectedProcessId
+            };
+            File.AppendAllText(Path.Combine(_root, SlowCommandFileName), record.ToJsonString() + Environment.NewLine, new UTF8Encoding(false));
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     private static async Task<JsonDocument> ReadJsonAsync(string path, CancellationToken cancellationToken)
