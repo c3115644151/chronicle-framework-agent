@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Linq;
 using System.Reflection;
@@ -50,7 +50,7 @@ internal static class ChroniclePlayerInputOwnership
     private static readonly string[] BlockedPlayerTimeControlKeys = { "MapTimeStop", "MapTimeTogglePause", "MapTimeFastForward", "MapTimeNormal" };
     // The player keeps four escapes from an agent that owns the body: ESC opens the Native menu, K takes the
     // reins back, F/F7 open the status panel and F9 ends the agent. They stay readable even in a Harness run.
-    private static readonly InputKey[] PlayerInputWhitelist = { InputKey.Escape, InputKey.K, InputKey.F, InputKey.F6, InputKey.F7, InputKey.F9, InputKey.F10 };
+    private static readonly InputKey[] PlayerInputWhitelist = { InputKey.Escape, InputKey.K, InputKey.F, InputKey.P, InputKey.F6, InputKey.F7, InputKey.F9, InputKey.F10 };
     private static readonly System.Collections.Generic.HashSet<string> _blockedPlayerInputLogged = new System.Collections.Generic.HashSet<string>();
     private static long _blockedPlayerInputTotal;
 

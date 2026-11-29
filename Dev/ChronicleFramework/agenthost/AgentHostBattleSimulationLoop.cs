@@ -17,6 +17,7 @@ internal static class AgentHostBattleSimulationLoop
     private const int MaxHuntTravelLegs = 24;
     private const double MinimumHuntTravelDistance = 3d;
     private const double MinimumFarHuntDistance = 30d;
+    internal const int MaxPassiveWaitDecisions = 8;
     private const int MaxFarSettlementQueries = 6;
     private const string ContractId = "native-campaign-battle-simulation-v1";
     private const string WeakPartySurrenderResponseTextId = "LLEffOga";
@@ -52,6 +53,9 @@ internal static class AgentHostBattleSimulationLoop
         elapsed.CancelAfter(TimeSpan.FromSeconds(maxElapsedSeconds));
         var actionsExecuted = 0;
         var rejected = 0;
+        // Passive waiting cannot be the whole plan: with no hostile target in hand, eight waits is
+        // already eighty seconds of a run spent watching a party that may be out of reach for good.
+        var passiveWaits = 0;
         var startDay = double.NaN;
         var renownBefore = double.NaN;
         JsonObject? initialNative = null;
@@ -669,6 +673,22 @@ internal static class AgentHostBattleSimulationLoop
                     }
                     await Task.Delay(TimeSpan.FromSeconds(waitSeconds.Value), elapsed.Token);
                     rejected = 0;
+                    passiveWaits++;
+                    if (passiveWaits > MaxPassiveWaitDecisions &&
+                        !observedTargets.OfType<JsonObject>().Any(row => ReadBoolean(row, "hostile")))
+                    {
+                        failure = "The bounded BattleSimulation loop waited for a Native transition without any hostile target in hand.";
+                        failureCode = "battle-passive-wait-limit";
+                        termination = "passive-wait-limit";
+                        ledger.Trace.Add(new JsonObject
+                        {
+                            ["stage"] = "battle-passive-wait-limit",
+                            ["passiveWaits"] = passiveWaits,
+                            ["waitLimit"] = MaxPassiveWaitDecisions,
+                            ["hostileTargetsKnown"] = false
+                        });
+                        break;
+                    }
                     var schedulerWaitCompletedUtc = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture);
                     using var waited = await client.ReadStateAsync(elapsed.Token);
                     currentNative = ParseObject(waited.RootElement);

@@ -10,6 +10,10 @@ internal static class AgentHostLiveStatus
 {
     internal const string FileName = "agent-live-status.json";
     private const int MaximumDebugObservationBytes = 24 * 1024;
+    // The panel's "what it has been doing" feed: the last few steps in order, so the player sees a run of
+    // behaviour instead of one frozen decision.
+    private const int MaximumRecentSteps = 6;
+    private static readonly Queue<JsonObject> RecentSteps = new();
     private static readonly object WriteGate = new();
 
     internal static string DefaultStatusPath() =>
@@ -17,8 +21,61 @@ internal static class AgentHostLiveStatus
 
     internal static void RecordDecision(JsonElement request, ProviderDecisionResult result)
     {
-        try { Write(BuildSnapshot(request, result)); }
+        try
+        {
+            RememberStep(result.Decision, request);
+            Write(BuildSnapshot(request, result));
+        }
         catch { }
+    }
+
+    private static void RememberStep(JsonObject? decision, JsonElement request = default)
+    {
+        if (decision is null) return;
+        var action = ReadString(decision, "action");
+        var control = ReadString(decision, "control");
+        if (action is null && control is null) return;
+        var arguments = decision["arguments"] as JsonObject;
+        var step = new JsonObject
+        {
+            ["utc"] = DateTime.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+            ["action"] = action,
+            ["control"] = control,
+            ["arguments"] = arguments?.DeepClone(),
+            // A settlement id means nothing to a player; the observation already carries its name.
+            ["placeName"] = ResolvePlaceName(request, arguments?["SettlementId"]?.ToString())
+        };
+        lock (WriteGate)
+        {
+            RecentSteps.Enqueue(step);
+            while (RecentSteps.Count > MaximumRecentSteps) RecentSteps.Dequeue();
+        }
+    }
+
+    private static string? ResolvePlaceName(JsonElement request, string? settlementId)
+    {
+        if (string.IsNullOrWhiteSpace(settlementId) || request.ValueKind != JsonValueKind.Object) return null;
+        if (!request.TryGetProperty("observation", out var observation) || !observation.TryGetProperty("state", out var state)) return null;
+        foreach (var name in new[] { "nearbySettlements", "settlements" })
+        {
+            if (!state.TryGetProperty(name, out var rows) || rows.ValueKind != JsonValueKind.Array) continue;
+            foreach (var row in rows.EnumerateArray())
+            {
+                if (row.ValueKind != JsonValueKind.Object) continue;
+                if (ReadString(row, "id") != settlementId) continue;
+                var label = ReadString(row, "name");
+                if (!string.IsNullOrWhiteSpace(label)) return label;
+            }
+        }
+        return null;
+    }
+
+    private static JsonArray SnapshotRecentSteps()
+    {
+        lock (WriteGate)
+        {
+            return new JsonArray(RecentSteps.Select(step => (JsonNode?)step.DeepClone()).ToArray());
+        }
     }
 
     internal static void RecordFailure(JsonElement request, string failureCode)
@@ -114,7 +171,11 @@ internal static class AgentHostLiveStatus
                 ["renown"] = ReadNumber(economy, "renown"),
                 ["members"] = ReadNumber(party, "members"),
                 ["wounded"] = ReadNumber(party, "wounded"),
-                ["focus"] = DescribeFocus(request)
+                ["focus"] = DescribeFocus(request),
+                // The four original StoryMode Journal legs, straight from the observation, so the panel shows
+                // goal progress in the game's own terms instead of a paragraph of prose.
+                ["objectives"] = DescribeObjectives(observation),
+                ["recent"] = SnapshotRecentSteps()
             },
             ["budget"] = new JsonObject
             {
@@ -169,6 +230,34 @@ internal static class AgentHostLiveStatus
         var intent = action is not null ? "Native action: " + action : control is not null ? "control: " + control : "no decision field";
         return string.IsNullOrWhiteSpace(rationale) ? intent : intent + " — " + rationale;
     }
+
+    private static JsonArray DescribeObjectives(JsonElement observation)
+    {
+        if (observation.ValueKind != JsonValueKind.Object) return new JsonArray();
+        var source = observation.TryGetProperty("objectiveSnapshot", out var snapshotNode) && snapshotNode.ValueKind == JsonValueKind.Object
+            ? snapshotNode
+            : observation.TryGetProperty("journalObjectives", out var journalNode) && journalNode.ValueKind == JsonValueKind.Object ? journalNode : default;
+        if (source.ValueKind != JsonValueKind.Object) return new JsonArray();
+        var rows = new JsonArray();
+        foreach (var property in source.EnumerateObject())
+        {
+            if (property.Value.ValueKind != JsonValueKind.Object) continue;
+            rows.Add(new JsonObject
+            {
+                ["id"] = property.Name,
+                ["current"] = ReadDouble(property.Value, "current"),
+                ["target"] = ReadDouble(property.Value, "target"),
+                ["met"] = ReadBool(property.Value, "met")
+            });
+        }
+        return rows;
+    }
+
+    private static double? ReadDouble(JsonElement source, string name) =>
+        source.TryGetProperty(name, out var node) && node.ValueKind == JsonValueKind.Number && node.TryGetDouble(out var value) ? value : null;
+
+    private static bool? ReadBool(JsonElement source, string name) =>
+        source.TryGetProperty(name, out var node) && node.ValueKind is JsonValueKind.True or JsonValueKind.False ? node.GetBoolean() : null;
 
     private static string? DescribeFocus(JsonElement request)
     {

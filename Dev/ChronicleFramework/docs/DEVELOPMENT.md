@@ -1,6 +1,6 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.796
+Contract version: 7.797
 
 ## Contract 7.747 — Host 有界驱动 Mission 会话（首次真机走通遭遇对话）
 
@@ -2312,6 +2312,26 @@ A0/A30/A60: day=91077.375, moving=False, tc=StoppablePlay   （仍然完全不�
 ```
 
 一次变更只推进一个验收层或一个消费者。新 API 先 Probe；行为代码先只读；写入原版状态前必须有基线、回滚和回归测试。
+
+## Contract 7.797 — 面板重做：按玩家注意力排序，并且能暂停
+
+玩家反馈（m23823）指出面板"没有正向体验、没有观赏性、没有交互性"。这一版不是调字号，而是换结构：
+
+1. **Host 端补三类事实**（`agenthost/AgentHostLiveStatus.cs`）：
+   - `progress.objectives`：从 observation 的 `objectiveSnapshot`/`journalObjectives` 取四个 EYC 腿的 current/target/met，面板才能用游戏自己的口径显示进度；
+   - `progress.recent`：最近 6 步决策的环形缓冲（action/control/arguments/placeName），给玩家一条"它刚才做了什么"的时间线；
+   - `placeName`：`move`/`menuSelect` 的 `SettlementId` 用 observation 里的地名解析，玩家看到"去波罗斯"而不是 `town_ES3`。
+2. **面板结构**（`mod/AgentStatusPanel.cs`）：
+   - 折叠态三行：`任务 建立你的家族 · 金币 975/2000` / `正在做 …` / `F 展开 · P 暂停 · K 收回控制 · F9 结束`；
+   - 展开态分区：`【目标】`（四条腿+达成 ✓）、`【正在做】【这一步】【为什么】`、`【最近】`（最近 5 步，中文动词表）、`【操作】`、`【环境】【用量】`；
+   - `需要你` 行：`attention` 或 hold 时置顶，并把 Host 的英文 attention 翻成"它想做的动作不在当前可用列表里"等；
+   - `【为什么】` 去掉与 `【这一步】` 重复的 `Native action: X —` 前缀，只留模型的理由；
+   - 动词/选项名中文化：`查看附近城镇 / 赶路 / 选菜单 · 查看交易 / 确认交易 / 对话选项 / 推进战斗 / 招募 / 搭话`。
+3. **交互**：新增 `P` 玩家暂停/继续，写入 Host 同一条 `agent-control.json`（`reason=player-pause`），Host 在下一个原生动作前生效；`P` 同时加进 Harness 输入锁白名单，评测期间也能按。
+
+验证：真机抓帧 `TestResults/_tmp/panel-look/crop16.png`（折叠）、`crop17.png`/`crop18.png`（展开），假快照驱动、Gauntlet 实际渲染；Host `--provider-self-test` 待随下一轮 CI 一起跑。
+
+设计依据与"还没做"记账写在 `docs/DESIGN.md` §14：可编辑计划、逐步批准、里程碑事件流三项尚未实现，其中 `【最近】` 目前是决策流而不是结果事件流。
 
 ## Contract 7.796 — 确定性 provider 不再用"再等等"饿死原生读取；companions 目标首次在同一轮里被达成
 

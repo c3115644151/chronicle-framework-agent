@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using Newtonsoft.Json.Linq;
 using TaleWorlds.Engine.GauntletUI;
 using TaleWorlds.GauntletUI;
@@ -23,13 +24,19 @@ internal static class ChronicleAgentStatusPanel
     private const string HarnessDetailVariable = "CHRONICLE_HARNESS_STATUS_DETAIL";
     private const string HarnessSnapshotPathVariable = "CHRONICLE_HARNESS_STATUS_SNAPSHOT_PATH";
     private static readonly InputKey[] DetailKeys = { InputKey.F6 };
-    private const string IdleHint = "F 面板 · F6 详细 / 简洁 · K 收回控制 · ESC 菜单暂停 · F9 结束";
+    private const string IdleHint = "F 面板 · P 暂停/继续 · K 收回控制 · ESC 菜单暂停 · F9 结束";
     private const int ValueWidth = 44;
     private static ChronicleAgentStatusVM _viewModel;
     private static GauntletLayer _gauntletLayer;
     private static GlobalLayer _globalLayer;
     private static float _pollElapsed;
     private static bool _openPressed;
+    // P is the player's own pause: the Host honours the same control file it uses for takeover, so
+    // pausing never races an in-flight Native action.
+    private static readonly InputKey[] PauseKeys = { InputKey.P };
+    private const string PlayerPauseReason = "player-pause";
+    private static bool _pausePressed;
+    private static bool _playerPaused;
     private static bool _detailPressed;
     private static bool _initializationFailedLogged;
     private static bool _harnessAutoShown;
@@ -116,6 +123,23 @@ internal static class ChronicleAgentStatusPanel
     private static void PollKeys()
     {
         if (_viewModel is null) return;
+        var pauseDown = IsAnyDown(PauseKeys);
+        if (pauseDown && !_pausePressed)
+        {
+            _playerPaused = !_playerPaused;
+            if (_playerPaused)
+            {
+                ChronicleAgentControlChannel.SetHold(true, PlayerPauseReason);
+                ChronicleDiagnostics.Write("agent-status-panel-pause|paused=true");
+            }
+            else
+            {
+                ChronicleAgentControlChannel.ClearHold();
+                ChronicleDiagnostics.Write("agent-status-panel-pause|paused=false");
+            }
+            RefreshFromSnapshot();
+        }
+        _pausePressed = pauseDown;
         var openDown = IsAnyDown(OpenKeys);
         if (openDown && !_openPressed)
         {
@@ -190,21 +214,40 @@ internal static class ChronicleAgentStatusPanel
     internal static string BuildNormalBody(JObject root)
     {
         var progress = Object(root, "progress");
-        var debug = Object(root, "debug");
-        var lines = new List<string>
-        {
-            "正在做   " + DescribePhase(Text(root, "phase")),
-            "",
-            "这一步   " + DescribeDecision(debug?["decision"]),
-            "",
-            "理由     " + Full(Text(root, "thinking")),
-            "",
-            "目标     " + Full(Text(progress, "focus")),
-            "",
-            "F6 详细 · F 隐藏 · K 收回控制 · F9 结束"
-        };
+        var lines = new List<string>();
+        AppendCallToAction(lines, root);
+        lines.Add("任务     " + QuestHeadline(progress));
+        lines.Add("正在做   " + DescribePhase(Text(root, "phase")));
+        lines.Add("");
+        lines.Add("F 展开 · P 暂停 · K 收回控制 · F9 结束");
         return string.Join(Environment.NewLine, lines);
     }
+
+    // The Host's thinking line repeats the action before the reason; the panel already shows the action.
+    private static string RationaleOnly(string? thinking)
+    {
+        if (string.IsNullOrWhiteSpace(thinking)) return "（模型没有给理由）";
+        var text = thinking!.Trim();
+        var separator = text.IndexOf(" — ", StringComparison.Ordinal);
+        if (separator >= 0) text = text.Substring(separator + 3).Trim();
+        return text.Length == 0 ? "（模型没有给理由）" : text;
+    }
+
+    // Menu option identifiers are Native; the panel names the ones a player meets on these routes.
+    private static string OptionLabel(string? optionId) => optionId switch
+    {
+        null or "" => string.Empty,
+        "trade" => "查看交易",
+        "town_leave" => "离开城镇",
+        "village_leave" => "离开村庄",
+        "leave" => "离开",
+        "str_order_attack" => "下令进攻",
+        "join_encounter_help_attackers" => "加入战斗",
+        "join_encounter_leave" => "不掺和",
+        "try_to_get_away_accept" => "尝试脱身",
+        "try_to_get_away_reject" => "不脱身",
+        _ => optionId!
+    };
 
     // The Host reports its phase as an English identifier. The panel is for the player, so the known
     // phases get a stable Chinese label and anything unknown keeps its raw text instead of being dropped.
@@ -257,23 +300,180 @@ internal static class ChronicleAgentStatusPanel
         var progress = Object(root, "progress");
         var budget = Object(root, "budget");
         var debug = Object(root, "debug");
-        var lines = new List<string>
-        {
-            "阶段   " + DescribePhase(Text(root, "phase")),
-            "原生   " + Fallback(Text(progress, "gameState")) + MenuLabel(Text(progress, "menuId")) + HoldSuffix(Text(root, "holdReason")),
-            "",
-            "模型   " + Full(Text(root, "modelId")),
-            "Token  " + Raw(budget, "promptTokens") + " + " + Raw(budget, "completionTokens"),
-            "动作   " + Raw(budget, "allowedActionCount") + " / 控制 " + Raw(budget, "allowedControlCount"),
-            "失败码 " + Fallback(Text(root, "failureCode")) + AttentionSuffix(Text(root, "attention")),
-            "",
-            "决策   " + DescribeDecision(debug?["decision"]),
-            "",
-            "F6 简洁 · F 隐藏 · K 收回控制 · F9 结束"
-        };
+        var lines = new List<string>();
+        AppendCallToAction(lines, root);
+        lines.Add("【目标】");
+        var objectives = ObjectiveLines(progress);
+        if (objectives.Count == 0) lines.Add("  暂无任务进度");
+        else lines.AddRange(objectives);
+        lines.Add("");
+        lines.Add("【正在做】" + DescribePhase(Text(root, "phase")));
+        lines.Add("【这一步】" + DescribeDecision(debug?["decision"]));
+        lines.Add("【为什么】" + RationaleOnly(Text(root, "thinking")));
+        lines.Add("");
+        lines.Add("【最近】");
+        var recent = RecentLines(progress);
+        if (recent.Count == 0) lines.Add("  暂无动作");
+        else lines.AddRange(recent);
+        lines.Add("");
+        lines.Add("【操作】F6 简洁 · F 收起 · P 暂停/继续 · K 收回控制 · F9 结束");
+        lines.Add("【环境】" + Fallback(Text(progress, "gameState")) + MenuLabel(Text(progress, "menuId")) + HoldSuffix(Text(root, "holdReason")) +
+            AttentionSuffix(Text(root, "attention")));
+        lines.Add("【用量】模型 " + Trim(Text(root, "modelId"), 26) + " · Token " + Raw(budget, "promptTokens") + "+" + Raw(budget, "completionTokens") +
+            " · 动作 " + Raw(budget, "allowedActionCount") + " / 控制 " + Raw(budget, "allowedControlCount"));
         return string.Join(Environment.NewLine, lines);
     }
 
+    // The player's eye lands on one thing first: whether the agent needs them. Everything else is context.
+    private static void AppendCallToAction(List<string> lines, JObject root)
+    {
+        var status = Text(root, "status");
+        var hold = Text(root, "holdReason");
+        var attention = Text(root, "attention");
+        if (!string.IsNullOrWhiteSpace(attention) && attention != "none")
+        {
+            lines.Add("需要你   " + TranslateAttention(attention));
+            lines.Add("");
+            return;
+        }
+        if (string.Equals(status, "held", StringComparison.Ordinal))
+        {
+            lines.Add(string.Equals(hold, "player-pause", StringComparison.Ordinal) ? "已暂停 · 你按了 P，再按 P 继续" : "已暂停 · 等你交还控制（K）");
+            lines.Add("");
+        }
+    }
+
+    private static string TranslateAttention(string? attention) => attention switch
+    {
+        null => string.Empty,
+        var text when text.IndexOf("action catalog", StringComparison.OrdinalIgnoreCase) >= 0 => "它想做的动作不在当前可用列表里",
+        var text when text.IndexOf("provider did not answer", StringComparison.OrdinalIgnoreCase) >= 0 => "模型没有可靠回答，正在重试",
+        var text when text.IndexOf("route is available", StringComparison.OrdinalIgnoreCase) >= 0 => "当前没有安全的推进路线",
+        var text => text
+    };
+
+    // The quest line names the story the player is in; the objective headline says how far along it is.
+    private static string QuestHeadline(JObject? progress)
+    {
+        var objective = ObjectiveHeadline(progress);
+        if (objective is null) return "这个存档没有进行中的家族任务";
+        var progressText = objective.Replace("正在做   ", string.Empty);
+        return "建立你的家族 · " + progressText;
+    }
+    // The four Establish Your Clan legs in the game's own terms, with the current/target pair the Journal uses.
+    private static string? ObjectiveHeadline(JObject? progress)
+    {
+        var objectives = progress?["objectives"] as JArray;
+        if (objectives is null || objectives.Count == 0) return null;
+        foreach (var row in objectives.Children().OfType<JObject>())
+        {
+            if (row["met"]?.Value<bool>() == true) continue;
+            var label = ObjectiveLabel(row["id"]?.Value<string>());
+            if (label is null) continue;
+            return "正在做   " + label + " " + Friendly(row["current"]?.ToString()) + " / " + Friendly(row["target"]?.ToString());
+        }
+        return "正在做   四个目标都已达成";
+    }
+
+    private static List<string> ObjectiveLines(JObject? progress)
+    {
+        var lines = new List<string>();
+        if (progress?["objectives"] is not JArray objectives) return lines;
+        foreach (var row in objectives.Children().OfType<JObject>())
+        {
+            var label = ObjectiveLabel(row["id"]?.Value<string>());
+            if (label is null) continue;
+            var met = row["met"]?.Value<bool>() == true;
+            lines.Add("  " + label + (label.Length >= 4 ? "  " : "    ") + Friendly(row["current"]?.ToString()) + " / " +
+                Friendly(row["target"]?.ToString()) + (met ? "  ✓" : string.Empty));
+        }
+        return lines;
+    }
+
+    private static string? ObjectiveLabel(string? id) => id switch
+    {
+        "gold" => "金币",
+        "partySize" => "队伍",
+        "renown" => "声望",
+        "companions" => "同伴",
+        _ => id
+    };
+
+    // Recent Native steps, newest last, in verbs a player recognises instead of raw action identifiers.
+    private static List<string> RecentLines(JObject? progress)
+    {
+        var lines = new List<string>();
+        if (progress?["recent"] is not JArray recent) return lines;
+        var steps = recent.Children().OfType<JObject>().ToList();
+        var start = Math.Max(0, steps.Count - 5);
+        for (var index = start; index < steps.Count; index++) lines.Add("  " + DescribeStep(steps[index]));
+        return lines;
+    }
+
+    private static string DescribeStep(JObject step)
+    {
+        var action = step["action"]?.Value<string>();
+        var control = step["control"]?.Value<string>();
+        if (action is null)
+            return control switch
+            {
+                "observeAgain" => "等待游戏继续（不干预时间）",
+                "stop" => "主动停下，交给玩家",
+                "done" => "认为这一段做完了",
+                _ => control ?? "无"
+            };
+        var verb = ActionVerb(action);
+        var arguments = step["arguments"] as JObject;
+        var details = new List<string>();
+        if (arguments is not null)
+        {
+            var optionId = arguments["OptionId"]?.ToString();
+            if (!string.IsNullOrWhiteSpace(optionId)) details.Add(OptionLabel(optionId));
+            foreach (var key in new[] { "SettlementId", "ItemId", "amount", "AgentIndex", "partyId", "TroopType", "troopType", "LootType" })
+            {
+                var value = arguments[key]?.ToString();
+                if (!string.IsNullOrWhiteSpace(value)) details.Add(value);
+            }
+            var menuId = arguments["MenuId"]?.ToString();
+            if (!string.IsNullOrWhiteSpace(menuId) && string.IsNullOrWhiteSpace(optionId)) details.Add("菜单 " + menuId);
+            var placeName = step["placeName"]?.Value<string>();
+            if (!string.IsNullOrWhiteSpace(placeName)) details.Add("去" + placeName);
+        }
+        return details.Count == 0 ? verb : verb + " · " + string.Join(" ", details);
+    }
+
+    private static string ActionVerb(string action) => action switch
+    {
+        "move" => "赶路",
+        "menuSelect" => "选菜单",
+        "tradeOptions" => "看报价",
+        "trade" => "出价",
+        "tradeConfirm" => "确认交易",
+        "dialogueSelect" => "对话选项",
+        "dialogueContinue" => "继续对话",
+        "mapPartyTargets" => "查看附近队伍",
+        "mapSettlementTargets" => "查看附近城镇",
+        "pursue" => "追击",
+        "battleSkip" => "推进战斗",
+        "battleFinish" => "结束战斗",
+        "partyTakeAll" => "拾取战利品",
+        "recruit" => "招募",
+        "recruitOptions" => "查看可招募者",
+        "hire" => "雇用同伴",
+        "missionNavigateToAgent" => "走向某人",
+        "missionInteract" => "搭话",
+        "rest" => "休整",
+        "enterSettlement" => "进城",
+        _ => action
+    };
+
+    private static string Friendly(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "—";
+        if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number))
+            return number.ToString("0.#", CultureInfo.InvariantCulture);
+        return value!;
+    }
     private static string Rule(string _) => "──────────────────────────────";
 
     // A fixed label column keeps every value at the same x offset, which is what makes the card readable.
@@ -283,7 +483,8 @@ internal static class ChronicleAgentStatusPanel
         return "  " + padded + "  " + Trim(value, ValueWidth);
     }
 
-    internal static string BuildDetailedTitle(JObject root) => "Chronicle · 详细 · " + Fallback(Text(root, "status"));
+    internal static string BuildDetailedTitle(JObject root) =>
+        "Chronicle · 详细" + (string.Equals(Text(root, "status"), "held", StringComparison.Ordinal) ? " · 已暂停" : string.Empty);
 
     private static string DescribeRunState(string? status) => status switch
     {

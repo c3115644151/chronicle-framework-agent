@@ -568,17 +568,32 @@ if ($agentHostLiveStatusSource -notmatch 'agent-live-status\.json' -or
     $agentHostHarnessProgressTraceSource -notmatch 'AgentHostLiveStatus\.RecordFailure') {
     throw 'Contract 7.738 requires the Host to publish one small atomically replaced live-status snapshot per decision and provider failure, with bounded debug payloads and a self-test.'
 }
+# The panel is the player's only view of the agent: it must keep its mount points, its two modes, and the
+# contract 7.797 surfaces (objective legs, the recent-step feed, the call-to-action line, and the P pause).
 if ($agentStatusPanelSource -notmatch 'GauntletLayer' -or
-    $agentStatusPanelSource -notmatch 'LoadMovie\("ChronicleAgentStatus"' -or
+    $agentStatusPanelSource -notmatch 'MovieName = "ChronicleAgentStatus"' -or
+    $agentStatusPanelSource -notmatch 'LoadMovie\(MovieName' -or
     $agentStatusPanelSource -notmatch 'ScreenManager\.AddGlobalLayer\(_globalLayer, isFocusable: false\)' -or
     $agentStatusPanelSource -notmatch 'InputKey\.F7' -or
     $agentStatusPanelSource -notmatch 'InputKey\.F6' -or
     $agentStatusPanelSource -notmatch 'BuildNormalBody' -or
     $agentStatusPanelSource -notmatch 'BuildDetailedBody' -or
+    $agentStatusPanelSource -notmatch 'AppendCallToAction' -or
+    $agentStatusPanelSource -notmatch 'ObjectiveLines' -or
+    $agentStatusPanelSource -notmatch 'RecentLines' -or
+    $agentStatusPanelSource -notmatch 'PauseKeys = \{ InputKey\.P \}' -or
+    $agentStatusPanelSource -notmatch 'player-pause' -or
     $agentStatusPrefabSource -notmatch 'Text="@Body"' -or
     $agentStatusPrefabSource -notmatch 'IsVisible="@IsVisible"' -or
     $subModuleSource -notmatch 'ChronicleAgentStatusPanel\.Tick' -or
     $subModuleSource -notmatch 'ChronicleAgentStatusPanel\.Release') {
+    throw 'Contract 7.797 requires the player panel to show objective progress, the recent steps, a call-to-action line and a P pause, on top of its existing two modes and mount points.'
+}
+if ($agentHostLiveStatusSource -notmatch 'MaximumRecentSteps' -or
+    $agentHostLiveStatusSource -notmatch 'SnapshotRecentSteps' -or
+    $agentHostLiveStatusSource -notmatch 'DescribeObjectives' -or
+    $agentHostLiveStatusSource -notmatch 'ResolvePlaceName') {
+    throw 'Contract 7.797 requires the live-status snapshot to carry the Journal objective legs, the recent steps and resolved place names.'
 }
 $agentHostControlHoldPath = Join-Path $agentHostRoot 'AgentHostControlHold.cs'
 $agentControlChannelPath = Join-Path $modRoot 'AgentControlChannel.cs'
