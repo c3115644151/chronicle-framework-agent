@@ -170,6 +170,8 @@ internal static class AgentHostRuntimeProgressLog
             ["gameState"] = Copy(context, "gameState"),
             ["menuId"] = Copy(context, "menuId"),
             ["timeControlMode"] = Copy(context, "timeControlMode"),
+            ["activeStateDisabledByUser"] = Copy(context, "activeStateDisabledByUser"),
+            ["activeStateDisableHolder"] = Copy(context, "activeStateDisableHolder"),
             ["isWaiting"] = Copy(context, "isWaiting"),
             ["inquiryOpen"] = Copy(context, "inquiryOpen"),
             ["inquiryKind"] = Copy(inquiry, "kind"),
@@ -301,6 +303,12 @@ internal static class AgentHostRuntimeProgressLog
                 ["actionsExecuted"] = Copy(result, "actionsExecuted"),
                 ["promptTokens"] = Copy(result, "promptTokens"),
                 ["completionTokens"] = Copy(result, "completionTokens"),
+                ["renownBefore"] = Copy(result, "renownBefore"),
+                ["renownAfter"] = Copy(result, "renownAfter"),
+                ["playerOutcome"] = Copy(result, "playerOutcome"),
+                // A Renown attempt only counts when the native counter actually moved, so the
+                // receipt's own renown window has to survive into the progress log.
+                ["battleResult"] = Copy(result, "battleResult"),
                 ["companionSearchMemory"] = BuildCompanionSearchMemorySummary(result["companionSearchMemory"] as JsonObject),
                 ["tavernEntryTransitionSummary"] = result["tavernEntryTransitionSummary"]?.DeepClone(),
                 ["nativeStateBefore"] = AgentHostHarnessProgressTrace.BuildNativeStateSummary(result["initialNativeState"] as JsonObject),

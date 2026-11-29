@@ -247,6 +247,12 @@ internal static class AgentHostHarnessProgressTrace
                 ["companionNavigationSummary"] = BuildCompanionNavigationSummary(result["trace"] as JsonArray),
                 ["tavernEntryTransitionSummary"] = result["tavernEntryTransitionSummary"]?.DeepClone(),
                 ["companionSearchMemory"] = BuildCompanionSearchMemorySummary(result["companionSearchMemory"] as JsonObject),
+                // Renown only counts when the native counter moves, so keep the receipt window.
+                ["renownBefore"] = Copy(result, "renownBefore"),
+                ["renownAfter"] = Copy(result, "renownAfter"),
+                ["renownDelta"] = Copy(result, "renownDelta"),
+                ["playerOutcome"] = Copy(result, "playerOutcome"),
+                ["battleState"] = Copy(result, "battleState"),
                 ["villagersInNeedStartupSummary"] = BuildVillagersInNeedStartupSummary(result["trace"] as JsonArray),
                 ["nativeStateBefore"] = result["nativeStateBefore"]?.DeepClone() ?? BuildNativeStateSummary(result["initialNativeState"] as JsonObject),
                 ["nativeStateAfter"] = result["nativeStateAfter"]?.DeepClone() ?? BuildNativeStateSummary(result["finalNativeState"] as JsonObject ?? result["finalState"] as JsonObject)

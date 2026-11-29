@@ -1,6 +1,6 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.787
+Contract version: 7.788
 
 ## Contract 7.747 — Host 有界驱动 Mission 会话（首次真机走通遭遇对话）
 
@@ -2312,6 +2312,15 @@ A0/A30/A60: day=91077.375, moving=False, tc=StoppablePlay   （仍然完全不�
 ```
 
 一次变更只推进一个验收层或一个消费者。新 API 先 Probe；行为代码先只读；写入原版状态前必须有基线、回滚和回归测试。
+
+## Contract 7.788 — Renown 路线能在同一次运行里连续旅行；进度日志开始记录战斗声望窗口
+
+- `agenthost/AgentHostBattleSimulationLoop.cs` 的 hunt：nearby 定居点全搜过之后不再直接结束，而是清空已搜集合并重新扫（`huntSearchedSettlementIds.Clear()`），并用 `MaxHuntTravelLegs = 24` 给整条路线设上限；`MaxHuntWatchWindows` 12 → 40，因为一次旅行腿可能比一个 10 秒窗口长。
+- `BuildControlCatalog` 新增 `huntTravelActive`：正在前往狩猎定居点时（`location.targetSettlementId` 非空）继续给出有界 `observeAgain`，此前这一步目录与控制同时为空，直接 `no-safe-action` 结束。
+- 每两个窗口既不推进 `campaignDay` 又没让队伍开始移动时判定 `stalledWithoutClock`，把 `activeStateDisabledByUser` 写进 `native-renown-hunt-travel-window` 后退出，避免对着一台被 UI 暂停的地图烧 400 秒。
+- `AgentHostHarnessProgressTrace.RecordObjectiveSubflowResult` 与 `AgentHostRuntimeProgressLog.RecordObjectiveSubflowResult` 都补上 `renownBefore`/`renownAfter`/`renownDelta`/`playerOutcome`/`battleState`；`AgentHostRuntimeProgressLog` 的 provider 决策摘要补 `activeStateDisabledByUser`/`activeStateDisableHolder`。这样不必再依赖整份循环 JSON 才能判断一场战斗是否真的加声望、以及地图是否被暂停请求 idled。
+- 真机收据（TestResults/20261129-082901，160 决策）：companions `completed`（24 动作）、partySize 两腿分别 103/0 动作后 `party-capacity-blocked-until-renown`、renown `host-stop-requested` 且 `renownBefore=renownAfter=20`、`playerOutcome=unknown`——即这一轮没有发生"赢得战斗并加声望"。已知未解：renown 的 30 点缺口需要约 25 场胜利，160 决策与当前墙钟装不下，`partySize` 单腿 103 个原生动作也在吃掉预算。
+- `--provider-self-test` EXIT=0。
 
 ## Contract 7.787 — 地图 idled 的真因是 GameStateManager 的暂停请求；EYC 首次在同一轮里跑出旅行与战斗
 

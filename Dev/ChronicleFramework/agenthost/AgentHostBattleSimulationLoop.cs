@@ -11,7 +11,10 @@ internal static class AgentHostBattleSimulationLoop
     // One Native map-watch window is ten seconds. Renown needs contact with bandits that are
     // outside visual range, so a travel leg is allowed that many windows before the route
     // switches to the next settlement instead of ending the objective.
-    private const int MaxHuntWatchWindows = 12;
+    private const int MaxHuntWatchWindows = 40;
+    // One renown point needs roughly one bandit fight, so the route has to survive several
+    // travel legs; the cap only stops a route that never finds contact at all.
+    private const int MaxHuntTravelLegs = 24;
     private const string ContractId = "native-campaign-battle-simulation-v1";
     private const string WeakPartySurrenderResponseTextId = "LLEffOga";
 
@@ -55,6 +58,7 @@ internal static class AgentHostBattleSimulationLoop
         var observedTargets = new JsonArray();
         var mapPartyTargetsQueried = false;
         var huntSearchedSettlementIds = new HashSet<string>(StringComparer.Ordinal);
+        var huntTravelLegCount = 0;
         var mapConversationContinuationCount = 0;
         var battleWasStarted = false;
         var nativeBattleMissionRequested = false;
@@ -491,9 +495,16 @@ internal static class AgentHostBattleSimulationLoop
                 }
 
                 var deferredPartyTargetIds = BuildDeferredPartyTargetIds(ledger.Trace, state, observedTargets);
-                var huntSettlementId = string.IsNullOrWhiteSpace(ReadString(state["location"] as JsonObject, "targetSettlementId"))
-                    ? ChooseHuntSettlementId(state, huntSearchedSettlementIds)
-                    : null;
+                var travellingToHuntSettlement = !string.IsNullOrWhiteSpace(ReadString(state["location"] as JsonObject, "targetSettlementId"));
+                var huntSettlementId = travellingToHuntSettlement ? null : ChooseHuntSettlementId(state, huntSearchedSettlementIds);
+                if (huntSettlementId is null && !travellingToHuntSettlement && huntTravelLegCount < MaxHuntTravelLegs)
+                {
+                    // Every nearby settlement was searched once. Renown needs repeated contact, so
+                    // the route sweeps the same settlements again instead of ending the objective.
+                    huntSearchedSettlementIds.Clear();
+                    huntSettlementId = ChooseHuntSettlementId(state, huntSearchedSettlementIds);
+                }
+                if (huntTravelLegCount >= MaxHuntTravelLegs) huntSettlementId = null;
                 var catalog = BuildActionCatalog(state, observedTargets, requestedTargetId, battleWasStarted, mapPartyTargetsQueried,
                     recoverPlayerCaptivity, deferredPartyTargetIds, rejectedEscapeOptionFingerprint, huntSettlementId);
                 var partyScreenDoneSuppressed = false;
@@ -513,7 +524,7 @@ internal static class AgentHostBattleSimulationLoop
                         };
                     }
                 }
-                var controls = BuildControlCatalog(state, requestedTargetId, battleWasStarted, recoverPlayerCaptivity);
+                var controls = BuildControlCatalog(state, requestedTargetId, battleWasStarted, recoverPlayerCaptivity, travellingToHuntSettlement);
                 if (catalog.Count == 0 && controls.Count == 0)
                 {
                     failure = recoverPlayerCaptivity && isCaptive
@@ -853,11 +864,14 @@ internal static class AgentHostBattleSimulationLoop
                     string.Equals(ReadString(arguments, "settlementId") ?? ReadString(arguments, "SettlementId"), huntSettlementId, StringComparison.Ordinal))
                 {
                     huntSearchedSettlementIds.Add(huntSettlementId!);
+                    huntTravelLegCount++;
                     var huntWatchStartedUtc = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture);
                     var huntDayBefore = ReadDouble(currentNative, "campaignDay", double.NaN);
                     var huntTimeBefore = ReadString(currentNative, "timeControlMode");
                     var huntWindows = 0;
                     var huntVisibleTargets = new JsonArray();
+                    var huntStalledWindows = 0;
+                    var huntStalled = false;
                     JsonObject huntWatch = currentNative;
                     while (huntWindows < MaxHuntWatchWindows)
                     {
@@ -884,6 +898,17 @@ internal static class AgentHostBattleSimulationLoop
                         var huntContext = huntState?["context"] as JsonObject;
                         var stillTravelling = !string.IsNullOrWhiteSpace(ReadString(huntState?["location"] as JsonObject, "targetSettlementId"));
                         if (!stillTravelling || !string.Equals(ReadString(huntContext, "gameState"), "MapState", StringComparison.Ordinal)) break;
+                        // A held campaign clock freezes the world without any campaign flag moving, so a
+                        // window that neither advances the day nor starts the party means the route is
+                        // watching a paused map; stop burning wall clock and report it instead.
+                        var huntWindowDay = ReadDouble(huntWatch, "campaignDay", double.NaN);
+                        if (double.IsFinite(huntWindowDay) && huntWindowDay > huntDayBefore) huntStalledWindows = 0;
+                        else huntStalledWindows++;
+                        if (huntStalledWindows >= 2 && !ReadBoolean(huntState?["party"] as JsonObject, "isMoving"))
+                        {
+                            huntStalled = true;
+                            break;
+                        }
                     }
                     var huntWatchCompletedUtc = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture);
                     var huntDayAfter = ReadDouble(huntWatch, "campaignDay", double.NaN);
@@ -896,6 +921,8 @@ internal static class AgentHostBattleSimulationLoop
                         ["status"] = "completed",
                         ["watchWindowCount"] = huntWindows,
                         ["visibleHostileBanditCount"] = huntVisibleTargets.Count,
+                        ["stalledWithoutClock"] = huntStalled,
+                        ["activeStateDisabledByUser"] = ReadBoolean((huntWatch["state"] as JsonObject)?["context"] as JsonObject, "activeStateDisabledByUser"),
                         ["modelDecisionsDuringWindow"] = 0,
                         ["clockActionsDuringWindow"] = 0
                     };
@@ -1388,7 +1415,8 @@ internal static class AgentHostBattleSimulationLoop
                                   !alreadySearched.Contains(id!));
     }
 
-    internal static JsonArray BuildControlCatalog(JsonObject state, string? targetId, bool battleWasStarted, bool recoverPlayerCaptivity = false)
+    internal static JsonArray BuildControlCatalog(JsonObject state, string? targetId, bool battleWasStarted, bool recoverPlayerCaptivity = false,
+        bool huntTravelActive = false)
     {
         var controls = new JsonArray();
         var context = state["context"] as JsonObject;
@@ -1401,6 +1429,10 @@ internal static class AgentHostBattleSimulationLoop
         if (completedMap && !(recoverPlayerCaptivity && IsPlayerCaptive(state))) controls.Add("done");
         else if (mapMovementWait && !string.IsNullOrWhiteSpace(targetId) &&
                  string.Equals(ReadString(state["location"] as JsonObject, "targetPartyId"), targetId, StringComparison.Ordinal))
+            controls.Add("observeAgain");
+        else if (mapMovementWait && huntTravelActive)
+            // A renown travel leg can outlast one watch window. Hold the route open with the same
+            // bounded re-observation control instead of ending it with no-safe-action.
             controls.Add("observeAgain");
         return controls;
     }
