@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -1578,7 +1578,7 @@ internal static class AgentHostEstablishClanCompanionLoop
                 ["action"] = "missionInteract",
                 ["arguments"] = new JsonArray("AgentIndex"),
                 ["argumentValues"] = new JsonObject { ["AgentIndex"] = new JsonArray(indexes) },
-                ["candidateHeroes"] = new JsonArray(nearbyInteractable.Select(candidate => (JsonNode?)new JsonObject { ["heroId"] = ReadString(candidate, "heroId"), ["name"] = ReadString(candidate, "name"), ["agentIndex"] = ReadInt(candidate, "agentIndex", -1), ["distance"] = ReadDouble(candidate, "distance") }).ToArray())
+                ["candidateHeroes"] = new JsonArray(nearbyInteractable.Select(candidate => (JsonNode?)new JsonObject { ["heroId"] = ReadString(candidate, "heroId"), ["name"] = ReadString(candidate, "name"), ["agentIndex"] = ReadInt(candidate, "agentIndex", -1), ["distance"] = ReadDouble(candidate, "distance"), ["nativeConversationActionAvailable"] = ReadBoolean(candidate, "nativeConversationActionAvailable"), ["isInteractable"] = localAgents.OfType<JsonObject>().Any(local => ReadString(local, "heroId") == ReadString(candidate, "heroId") && ReadBoolean(local, "isInteractable")) }).ToArray())
             });
             catalog.Add(new JsonObject { ["action"] = "missionLeave", ["arguments"] = new JsonArray() });
             return catalog;
@@ -1594,7 +1594,7 @@ internal static class AgentHostEstablishClanCompanionLoop
                 ["AgentIndex"] = new JsonArray(targets.Select(candidate => (JsonNode?)JsonValue.Create(ReadInt(candidate, "agentIndex", -1))).ToArray()),
                 ["DurationSeconds"] = new JsonArray(8, 20)
             },
-            ["candidateHeroes"] = new JsonArray(targets.Select(candidate => (JsonNode?)new JsonObject { ["heroId"] = ReadString(candidate, "heroId"), ["name"] = ReadString(candidate, "name"), ["agentIndex"] = ReadInt(candidate, "agentIndex", -1), ["distance"] = ReadDouble(candidate, "distance") }).ToArray())
+            ["candidateHeroes"] = new JsonArray(targets.Select(candidate => (JsonNode?)new JsonObject { ["heroId"] = ReadString(candidate, "heroId"), ["name"] = ReadString(candidate, "name"), ["agentIndex"] = ReadInt(candidate, "agentIndex", -1), ["distance"] = ReadDouble(candidate, "distance"), ["nativeConversationActionAvailable"] = ReadBoolean(candidate, "nativeConversationActionAvailable"), ["isInteractable"] = localAgents.OfType<JsonObject>().Any(local => ReadString(local, "heroId") == ReadString(candidate, "heroId") && ReadBoolean(local, "isInteractable")) }).ToArray())
         });
         catalog.Add(new JsonObject { ["action"] = "missionLeave", ["arguments"] = new JsonArray() });
         return catalog;

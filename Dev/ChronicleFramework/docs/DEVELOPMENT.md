@@ -1,6 +1,6 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.795
+Contract version: 7.796
 
 ## Contract 7.747 — Host 有界驱动 Mission 会话（首次真机走通遭遇对话）
 
@@ -2312,6 +2312,26 @@ A0/A30/A60: day=91077.375, moving=False, tc=StoppablePlay   （仍然完全不�
 ```
 
 一次变更只推进一个验收层或一个消费者。新 API 先 Probe；行为代码先只读；写入原版状态前必须有基线、回滚和回归测试。
+
+## Contract 7.796 — 确定性 provider 不再用"再等等"饿死原生读取；companions 目标首次在同一轮里被达成
+
+起因是一条 160 决策的 EYC 真机轮（`TestResults/20261130-053953`）：companions 子流程走到酒馆，目录里只有 `missionNavigateToAgent` 与 `missionLeave`，随后只剩 `missionLeave`；而同轮的追击子流程（`incidentBanditPursuitSimulation`）在 240 秒里做了 **99 次决策、0 个原生动作**，trace 里写着 `childTermination=host-stop-requested`、`pursuitClockCancelled=true`、`parentClockCancelled=false`——即子流程是被我自己加的 4 分钟墙钟掐掉的，掐掉之前它一直在做同一件事：provider 反复回 `observeAgain{waitSeconds:10}`，而目录里唯一的动作是只读查询 `mapPartyTargets`。
+
+根因在确定性 provider（`harness/Test-AgentDeterministicProvider.ps1`）：只要目录里出现 `observeAgain` 控制且动作数 ≤ 1，它就无条件选"再等 10 秒"。于是"只读查询能解锁路线"这一情形被永久饿死。
+
+改动：
+1. **只读查询优先于被动观察**：新增 `$readActions`（`mapPartyTargets`、`mapSettlementTargets`、`missionSceneAgents`、`recruitOptions`、`tradeOptions`、`prisonerRecruitmentOptions`、`partyUpgradeOptions`、`questDetails`、`tournamentOptions`）。当唯一动作属于该集合时先执行它，只有唯一动作不是读取时才 `observeAgain`。自测新增 `sole-native-read-beats-observe`（`mapPartyTargets` 胜过 `observeAgain`）与 `passive-observe-survives-without-a-read`（`menuSelect` 时仍应等待）。
+2. **站在城镇门口先看附近队伍**（`agenthost/AgentHostBattleSimulationLoop.cs`）：`menuId` 为 `town`/`village` 且尚未查询过 `mapPartyTargets` 时，把该只读动作加进目录。此前"进城门→只能离开→离开后再挑一座城去旅行"就是 renown 腿在两座城之间来回跳、从不遭遇强盗的原因。训练场等其它地点菜单仍只暴露自身 Leave 选项（既有自测 `training-field-menu-not-exitable` 保持通过）。
+3. **酒馆候选人的不可交互原因进目录**（`agenthost/AgentHostEstablishClanCompanionLoop.cs`）：`candidateHeroes` 增加 `nativeConversationActionAvailable` 与 `isInteractable` 两个字段，出问题时能从 provider 请求里直接看出是"要走近"还是"这个英雄没对话了"。
+4. **追击尝试留档**（同 7.794 墙钟那条一并）：`visible-bandit-pursuit-attempt` 记录 `elapsedSeconds/childStatus/childTermination/childDecisionCount/childActionsExecuted/pursuitClockCancelled/parentClockCancelled`。
+
+验证：
+- `harness/Test-AgentDeterministicProvider.ps1 -SelfTest` 全 PASS（新增两条）。
+- Host `--provider-self-test` EXIT=0（含训练场菜单、追击目录、renown 选址等既有自测）。
+- 真机 `TestResults/20261130-062940`（确定性 provider、160 决策、103 原生动作）：**companions 目标达成**（`journalObjectiveSnapshot.companions.current = 1`、`met = true`），gold 1000→510（花在雇用上），partySize 1/25、renown 20/50 未达；整轮以 `incident-bandit-battle-failed` 结束。这是首次在同一轮里看到一个 EYC 目标真正达成，此前同类轮次四个目标全是 0。
+- CI 双绿。
+
+未解（下一步主线）：`incidentBanditPursuitSimulation` / `incidentBattleSimulation` 仍然失败；可见强盗打断定居点移动后，父循环会进入 `observeAgain{10}` 的等待循环（每 10 秒一条决策），把预算烧在没有推进的观察上。需要给这类被动等待加上"同一移动期最多等 N 次"的边界并在强盗可见时立刻交给追击，而不是继续等。
 
 ## Contract 7.795 — 城镇交易切片拿到第一条通过的真机收据
 

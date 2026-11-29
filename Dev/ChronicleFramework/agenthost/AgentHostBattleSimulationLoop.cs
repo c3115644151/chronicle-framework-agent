@@ -1211,6 +1211,11 @@ internal static class AgentHostBattleSimulationLoop
             if (AgentHostCampaignStateFacts.IsNativeLocationMenu(state))
             {
                 var menuId = ReadString(context, "menuId");
+                // Standing at a Town or Village gate, the party can still see hostile parties passing within
+                // its range. Leaving first and travelling somewhere else skipped that look entirely, which is
+                // how the Renown leg hopped between settlements without ever meeting a bandit. Any other
+                // location menu (a training field, for one) still exposes only its own Leave option.
+                if (!mapPartyTargetsQueried && menuId is "town" or "village") Add(catalog, "mapPartyTargets");
                 var leaveOptionIds = (state["availableMenuOptions"] as JsonArray)?.OfType<JsonObject>()
                     .FirstOrDefault(option => ReadBoolean(option, "available") && ReadBoolean(option, "enabled") && ReadBoolean(option, "isLeave"));
                 if (menuId is not null && leaveOptionIds is not null)

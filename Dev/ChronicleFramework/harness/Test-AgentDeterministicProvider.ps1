@@ -192,8 +192,14 @@ function Get-GoalControlSlug([string]$control) {
         else { $chosen = [string]$listedGoals[0] }
         return @{ control = $chosen; rationale = ('deterministic: goal control ' + (Get-GoalControlSlug ([string]$chosen))) }
     }
+    # A Native read is never starved by passive observation: waiting again cannot make a party list, a
+    # recruit roster or a market appear, and the pursuit child burned 99 decisions doing exactly that.
+    $readActions = @('mapPartyTargets', 'mapSettlementTargets', 'missionSceneAgents', 'recruitOptions',
+        'tradeOptions', 'prisonerRecruitmentOptions', 'partyUpgradeOptions', 'questDetails', 'tournamentOptions')
+    $soleActionName = if ($actions.Count -eq 1) { [string](Get-Arg $actions[0] 'action') } else { $null }
+    $soleActionIsRead = $soleActionName -and ($readActions -ccontains $soleActionName)
     # Bounded observe-again control: wait 1-10 seconds, Host-side only.
-    if ($controls -ccontains 'observeAgain' -and ($actions.Count -eq 0 -or $actions.Count -eq 1)) {
+    if ($controls -ccontains 'observeAgain' -and ($actions.Count -eq 0 -or ($actions.Count -eq 1 -and -not $soleActionIsRead))) {
         return @{ control = 'observeAgain'; waitSeconds = (Get-ObserveWaitSeconds $decisionInput); rationale = 'deterministic: wait for fresh Native observation' }
     }
     # Objective planner: choose the first unmet objective from the current Journal snapshot.
@@ -244,6 +250,7 @@ function Get-GoalControlSlug([string]$control) {
             if ($c -ceq 'observeAgain') { return @{ control = 'observeAgain'; waitSeconds = (Get-ObserveWaitSeconds $decisionInput); rationale = 'deterministic: wait for fresh Native observation' } }
             if ($c) { return @{ control = $c; rationale = 'deterministic: sole control' } }
         }
+        if ($soleActionIsRead) { return @{ action = $name; arguments = Build-Arguments $a $obs; rationale = 'deterministic: sole Native read unlocks the route' } }
         return @{ action = $name; arguments = Build-Arguments $a $obs; rationale = 'deterministic: sole current action' }
     }
     # Multiple actions: prefer a state-advancing Native action by fixed priority.
@@ -274,6 +281,12 @@ if ($SelfTest) {
     }
     T 'priority-over-first' '{"allowedActions":[{"action":"move","arguments":[],"argumentValues":{}},{"action":"recruitOptions","arguments":[],"argumentValues":{}}],"allowedControls":[],"observation":{}}' {
         param($d) $d.action -ceq 'recruitOptions'
+    }
+    T 'sole-native-read-beats-observe' '{"allowedActions":[{"action":"mapPartyTargets","arguments":[],"argumentValues":{}}],"allowedControls":["observeAgain"],"observation":{"state":{}}}' {
+        param($d) $d.action -ceq 'mapPartyTargets'
+    }
+    T 'passive-observe-survives-without-a-read' '{"allowedActions":[{"action":"menuSelect","arguments":[],"argumentValues":{}}],"allowedControls":["observeAgain"],"observation":{"state":{}}}' {
+        param($d) $d.control -ceq 'observeAgain'
     }
     T 'mission-conversation-decline-line' '{"allowedActions":[{"action":"missionConversationSelect","arguments":["OptionId"],"argumentValues":{"OptionId":["adg:131","adg:132"]},"optionTexts":[{"id":"adg:131","text":"带路吧。"},{"id":"adg:132","text":"我得先处理另一件事。"}]}],"allowedControls":[],"observation":{"state":{}}}' {
         param($d) $d.action -ceq 'missionConversationSelect' -and $d.arguments.OptionId -ceq 'adg:132'
