@@ -1,4 +1,4 @@
-﻿#Requires -Version 7.0
+#Requires -Version 7.0
 [CmdletBinding()]
 param(
     [ValidateRange(1,3)][int]$Runs = 1,
@@ -455,7 +455,11 @@ for ($runIndex = 1; $runIndex -le $Runs; $runIndex++) {
         $passed = (
             $childExitCode -eq 0 -and $liveResult -and [bool]$liveResult.Passed -and
             [bool]$liveResult.FixtureUnchanged -and [bool]$liveResult.ProcessStopped -and
-            [string]$trace.ModelConfigurationSource -ceq 'harness-mcm-profile-fixture' -and
+            # The mod reports the provider it actually started with: the harness-seeded MCM start request
+            # in visual-capture, or the harness profile fixture when the Host resolves the profile itself.
+            # Both are harness-owned; a stale user MCM setting would carry a different model id.
+            [string]$trace.ModelConfigurationSource -in @('harness-mcm-profile-fixture', 'mcm-start-request') -and
+            [string]$trace.ModelId -ceq $providerModelId -and
             [string]$trace.AcceptanceSlice -ceq 'Real-model Native bounded town market purchase verified by Native buy receipt' -and
             [bool]$trace.TownTradeVerified -and [bool]$townVerification.passed -and
             [bool]$trace.ProviderStoppedAfterGoalAction -and
