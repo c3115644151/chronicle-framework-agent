@@ -64,6 +64,24 @@ internal static class ChronicleCampaignClockDiagnostics
         var active = manager?.ActiveState;
         json.Append(",\"activeState\":\"").Append(active?.GetType().Name ?? "null").Append('"');
         json.Append(",\"activeStateIsActive\":").Append(active?.IsActive == true ? "true" : "false");
+        // GameStateManager.OnTick sends OnIdleTick instead of OnTick while any disable request lives,
+        // which stops Campaign.RealTick without touching any campaign flag. Name the holders.
+        json.Append(",\"activeStateDisabledByUser\":").Append(manager?.ActiveStateDisabledByUser == true ? "true" : "false");
+        json.Append(",\"activeStateDisableRequests\":[");
+        var requestsField = manager?.GetType().GetField("_activeStateDisableRequests", BindingFlags.Instance | BindingFlags.NonPublic);
+        if (requestsField?.GetValue(manager) is System.Collections.IEnumerable requests)
+        {
+            var firstRequest = true;
+            foreach (var request in requests)
+            {
+                var target = (request as WeakReference)?.Target;
+                if (!firstRequest) json.Append(',');
+                firstRequest = false;
+                json.Append("{\"type\":\"").Append(target?.GetType().FullName ?? "null").Append("\",\"name\":\"")
+                    .Append(target?.ToString()?.Replace("\"", "'") ?? "null").Append("\"}");
+            }
+        }
+        json.Append(']');
         if (active is not TaleWorlds.CampaignSystem.GameState.MapState mapState)
         {
             json.Append(",\"mapStateFields\":null}");

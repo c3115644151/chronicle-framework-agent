@@ -1,6 +1,6 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.786
+Contract version: 7.787
 
 ## Contract 7.747 — Host 有界驱动 Mission 会话（首次真机走通遭遇对话）
 
@@ -2312,6 +2312,15 @@ A0/A30/A60: day=91077.375, moving=False, tc=StoppablePlay   （仍然完全不�
 ```
 
 一次变更只推进一个验收层或一个消费者。新 API 先 Probe；行为代码先只读；写入原版状态前必须有基线、回滚和回归测试。
+
+## Contract 7.787 — 地图 idled 的真因是 GameStateManager 的暂停请求；EYC 首次在同一轮里跑出旅行与战斗
+
+- 反编译 `TaleWorlds.Core.GameStateManager.OnTick`：`if (ActiveStateDisabledByUser) ActiveState.OnIdleTick(dt); else ActiveState.OnTick(dt);`，而 `ActiveStateDisabledByUser => _activeStateDisableRequests.Count > 0`。所以只要有任一"暂停请求"活着，`MapState.OnTick` 根本不跑，`Campaign.RealTick`/`Tick` 也就不会跑——这解释了为什么 `CampaignEvents.TickEvent` 计数恒为 2、`campaignDay` 不动、队伍不动，而 mod 仍能回答轮询（协议轮询走的是另一条 tick）。
+- 新增 `mod/ChronicleGameStateIdleGate.cs`：反射读 `_activeStateDisableRequests`，返回第一个存活请求的持有者类型。`AgentObserver` 的 context 现在发布 `activeStateDisabledByUser` 与 `activeStateDisableHolder`。
+- 真机定位（`TestResults/_tmp/probe-disable-requests.ps1`、`probe-continue-move.ps1`）：离开训练场并答掉 tutorial-skip 询问后，持有者是 `TaleWorlds.MountAndBlade.GauntletUI.SceneNotification.GauntletSceneNotification`——就是"你找到了手工艺品"那张 `FindingFirstBannerPieceSceneNotificationItem` 卡片。此时 `disabled=true`、`Campaign.CurrentTickCount` 996→996；执行 `continueSceneNotification`（`SceneNotificationVM.ExecuteClose`，`stillActive=false`）后立刻 `disabled=false`、holders 空、tick 996→1273（tick 循环恢复）。后续链：家族名 `StoryModeClanNameTextInquiry`（`submitStoryModeClanName`）→ `bannerEditorDone` → 还有一个 `GauntletQueryManager` 持有的询问，全清掉之后地图才真正进入可计时/可移动状态。
+- 结论修正：7.777/7.778/7.786 里"窗口非激活"、"Campaign.IsMainPartyWaiting"、"realDt=0" 都不是根因；根因是 UI 层的暂停请求（场景通知/询问管理器）。玩家在游戏里看到的正是"弹窗没关时时间不走"。
+- 同轮真机 EYC（TestResults/20261129-074345，确定性 provider、160 决策）：companions `completed/native-companion-journal-target-met`（18 决策 26 动作）、gold `completed/one-native-sale-and-journal-gold-increase-verified`（89 决策 6 动作）、`safeSettlementRefresh completed/native-settlement-arrival-verified`（11 决策 67 动作，跨 2.25 天）、`incidentBattleSimulation completed/battle-and-captivity-resolved-and-verified`（8 动作）。即**同一轮里首次出现自然旅行与原生战斗**。最终 `objectiveSnapshot`：gold 0/2000、partySize 16/25、renown 20/50、companions 1/1；`partySize` 仍被 `party-capacity-blocked-until-renown` 反复挡住，`renown` 在 `no-safe-action`（无可视敌对队伍）与打断之间循环。
+- 由此确定下一步的真实缺口（不再是环境问题）：a) renown 的"找敌"要能在战斗后继续旅行并累计，需要把 hunt 的 `move` 与 `pursue` 串成一条循环并核验战斗后的 `renown` 增量；b) `partySize` 在容量满时要先解 renown，否则招募子流程只是空转；c) `gold` 完成后被战斗/雇佣花掉，需要"缺钱再赚"的重入判据。
 
 ## Contract 7.786 — 地图移动不推进的真因范围收窄：engine tick 在 move 之后停住
 

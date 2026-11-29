@@ -168,6 +168,11 @@ internal static class ChronicleAgentObserver
         json.Append(",\"mainPartyMoving\":").Append(Bool(MobileParty.MainParty?.IsMoving == true));
         json.Append(",\"timeControlModeLockedByCampaign\":").Append(Bool(Campaign.Current?.TimeControlModeLock == true));
         json.Append(",\"engineTickCount\":").Append(ChronicleCampaignBehavior.CampaignTickCount);
+        // GameStateManager.OnTick only calls GameState.OnTick (which drives Campaign.RealTick) while
+        // no disable request is alive; an open scene notification or modal inquiry silently idles the
+        // whole campaign, so publish the flag and the holder type with the rest of the map facts.
+        json.Append(",\"activeStateDisabledByUser\":").Append(Bool(Game.Current?.GameStateManager?.ActiveStateDisabledByUser == true));
+        Property(json, "activeStateDisableHolder", ChronicleGameStateIdleGate.HolderTypeName(Game.Current?.GameStateManager), true);
         // The StoryMode tutorial leaves the campaign in a waiting state where Native time control keeps its
         // mode but no world time passes (contract 7.778); publish it so callers can see the cause directly.
         json.Append(",\"campaignMainPartyWaiting\":").Append(Bool(Campaign.Current?.IsMainPartyWaiting == true));
