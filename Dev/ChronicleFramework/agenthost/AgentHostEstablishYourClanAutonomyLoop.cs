@@ -1202,9 +1202,9 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                         ["rejection"] = ReadString(growthReceipt, "rejection")
                     });
                 }
-                // Gold is the gate on every remaining EYC objective, and the only repeatable income the party
-                // has is a fight it may lose. The Town menu offers an Arena; pressing it is the one step nobody
-                // took (contract 7.844), and the existing tournament profile takes over from there.
+                // The only repeatable income the party has is a fight it may lose; the Town menu offers an
+                // Arena, and the tournament profile already knows how to play one. Pressing that one option is
+                // the missing step (contract 7.844), and the attempt cap keeps it bounded per run.
                 if (arenaEntryAttempts < MaxArenaEntryAttempts &&
                     client is IAgentHostCampaignNativeClient arenaStateClient &&
                     client is IAgentHostArenaEntryNativeClient arenaEntryClient &&
@@ -1214,93 +1214,19 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                                      arenaStateElement.ValueKind == JsonValueKind.Object
                         ? JsonNode.Parse(arenaStateElement.GetRawText())?.AsObject() ?? new JsonObject()
                         : new JsonObject();
-                    var arenaContext = arenaState["context"] as JsonObject;
-                    var arenaGold = ReadDouble(arenaState["economy"] as JsonObject, "gold");
-                    var arenaMembers = ReadInt(arenaState["party"] as JsonObject, "members", -1);
-                    var arenaOptions = (arenaState["availableMenuOptions"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
-                        .Select(option => ReadString(option, "id"))
-                        .Where(id => !string.IsNullOrWhiteSpace(id))
-                        .Select(id => id!)
-                        .ToArray();
-                    if (ReadString(arenaContext, "menuId") == "town" && arenaOptions.Contains("town_arena") &&
-                        !ReadBoolean(arenaContext, "encounterActive") && !ReadBoolean(arenaContext, "inquiryOpen") &&
-                        !ReadBoolean(arenaContext, "escapeMenuOpen") && !IsPlayerCaptive(current.RootElement) &&
-                        double.IsFinite(arenaGold) && arenaMembers >= 1 && arenaMembers < ArenaEntryPartyTarget)
+                    var arenaAttempt = await TryEnterArenaAsync(request, arenaState, arenaStateClient, arenaEntryClient,
+                        arenaTournamentClient, provider, ledger, elapsed.Token, attempt: arenaEntryAttempts + 1);
+                    if (arenaAttempt is not null)
                     {
                         arenaEntryAttempts++;
-                        ledger.Trace.Add(new JsonObject
-                        {
-                            ["stage"] = "arena-entry-menu-select",
-                            ["settlementId"] = ReadString(arenaState["location"] as JsonObject, "currentSettlementId"),
-                            ["gold"] = arenaGold,
-                            ["members"] = arenaMembers,
-                            ["attempt"] = arenaEntryAttempts
-                        });
-                        using var arenaEntryReceipt = await arenaEntryClient.ExecuteArenaEntryActionAsync("menuSelect",
-                            new JsonObject { ["MenuId"] = "town", ["OptionId"] = "town_arena" }, elapsed.Token);
-                        JsonObject? arenaNative = null;
-                        var arenaEntryDeadline = DateTime.UtcNow.AddSeconds(ArenaMissionEntryTimeoutSeconds);
-                        while (DateTime.UtcNow < arenaEntryDeadline)
-                        {
-                            using var arenaObservation = await arenaStateClient.ReadStateAsync(elapsed.Token);
-                            var arenaObserved = arenaObservation.RootElement.TryGetProperty("state", out var arenaObservedElement) &&
-                                                arenaObservedElement.ValueKind == JsonValueKind.Object
-                                ? JsonNode.Parse(arenaObservedElement.GetRawText())?.AsObject()
-                                : null;
-                            var arenaObservedContext = arenaObserved?["context"] as JsonObject;
-                            if (ReadString(arenaObservedContext, "gameState") == "MissionState" &&
-                                ReadBoolean(arenaObservedContext?["tournament"] as JsonObject, "available") == true)
-                            {
-                                arenaNative = arenaObserved;
-                                break;
-                            }
-                            await Task.Delay(1000, elapsed.Token);
-                        }
-                        if (arenaNative is null)
-                        {
-                            ledger.Trace.Add(new JsonObject { ["stage"] = "arena-entry-no-tournament-visible" });
-                            continue;
-                        }
-                        var arenaRunRequest = JsonNode.Parse(request.GetRawText())?.AsObject() ?? new JsonObject();
-                        var arenaRun = await AgentHostTournamentLoop.RunAsync(
-                            JsonSerializer.SerializeToElement(arenaRunRequest), arenaStateClient, arenaTournamentClient, provider, ledger, elapsed.Token);
-                        ledger.AdoptDelegated(arenaRun);
-                        nativeActions += ReadInt(arenaRun, "actionsExecuted", 0);
+                        nativeActions += ReadInt(arenaAttempt, "actionsExecuted", 0);
                         objectiveRuns.Add(new JsonObject
                         {
                             ["objectiveId"] = "arenaIncome",
-                            ["status"] = ReadString(arenaRun, "status"),
-                            ["termination"] = arenaRun["termination"]?.DeepClone(),
-                            ["actionsExecuted"] = ReadInt(arenaRun, "actionsExecuted", 0)
+                            ["status"] = ReadString(arenaAttempt, "status"),
+                            ["termination"] = arenaAttempt["termination"]?.DeepClone(),
+                            ["actionsExecuted"] = ReadInt(arenaAttempt, "actionsExecuted", 0)
                         });
-                        continue;
-                    }
-                    // The parent rarely sees the Town menu: a child slice opens it and closes it inside its own
-                    // dispatch, so the arena door above almost never became visible (TestResults/20261201-054909
-                    // ran 73 decisions with the menu recorded 16 options and no entry attempt). Standing in a
-                    // Town without an open menu is exactly the state a Native move to that same settlement turns
-                    // into that menu, so ask for it instead of waiting for a child to leave it dangling.
-                    var arenaStandingSettlementId = ReadString(arenaState["location"] as JsonObject, "currentSettlementId");
-                    // Only a Town can hold an Arena, and the attempt cap keeps a Village menu from being
-                    // reopened in a loop with the stray-menu repair.
-                    var arenaStandingSettlementIsTown = arenaStandingSettlementId?.StartsWith("town_", StringComparison.Ordinal) == true;
-                    if (ReadString(arenaContext, "menuId") is null && arenaStandingSettlementIsTown && !string.IsNullOrWhiteSpace(arenaStandingSettlementId) &&
-                        !ReadBoolean(arenaContext, "encounterActive") && !ReadBoolean(arenaContext, "inquiryOpen") &&
-                        !ReadBoolean(arenaContext, "escapeMenuOpen") && !IsPlayerCaptive(current.RootElement) &&
-                        double.IsFinite(arenaGold) && arenaMembers >= 1 && arenaMembers < ArenaEntryPartyTarget &&
-                        client is IAgentHostTownTradeNativeClient arenaMenuClient)
-                    {
-                        arenaEntryAttempts++;
-                        ledger.Trace.Add(new JsonObject
-                        {
-                            ["stage"] = "arena-entry-open-town-menu",
-                            ["settlementId"] = arenaStandingSettlementId,
-                            ["gold"] = arenaGold,
-                            ["attempt"] = arenaEntryAttempts
-                        });
-                        using var arenaMenuReceipt = await arenaMenuClient.ExecuteTownTradeActionAsync("move",
-                            new JsonObject { ["settlementId"] = arenaStandingSettlementId }, elapsed.Token);
-                        await Task.Delay(1500, elapsed.Token);
                         continue;
                     }
                 }
@@ -3200,6 +3126,94 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
             if (match is not null) return ReadString(match, "id");
         }
         return attributes.Select(attribute => ReadString(attribute, "id")).FirstOrDefault(id => !string.IsNullOrWhiteSpace(id));
+    }
+
+    // One Town visit is the only door into an Arena Mission, and the Town menu is open for a moment that
+    // belongs to whichever child opened it. This helper takes that moment: it presses the original
+    // town_arena option, waits for the Arena Mission, and hands the match to the existing tournament profile.
+    // It returns null when there is no door in this state, so the caller spends no attempt.
+    private static async Task<JsonObject?> TryEnterArenaAsync(
+        JsonElement request,
+        JsonObject nativeState,
+        IAgentHostCampaignNativeClient stateClient,
+        IAgentHostArenaEntryNativeClient entryClient,
+        IAgentHostTournamentNativeClient tournamentClient,
+        IAgentHostDecisionProvider provider,
+        DecisionRunLedger ledger,
+        CancellationToken cancellationToken,
+        int attempt)
+    {
+        var context = nativeState["context"] as JsonObject;
+        if (ReadBoolean(context, "encounterActive") || ReadBoolean(context, "inquiryOpen") ||
+            ReadBoolean(context, "escapeMenuOpen") || ReadBoolean(context?["captivity"] as JsonObject, "isCaptive"))
+            return null;
+        var party = nativeState["party"] as JsonObject;
+        var members = ReadInt(party, "members", -1);
+        if (members < 1 || members >= ArenaEntryPartyTarget) return null;
+
+        var options = (nativeState["availableMenuOptions"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
+            .Select(option => ReadString(option, "id"))
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Select(id => id!)
+            .ToArray();
+        var menuId = ReadString(context, "menuId");
+        var settlementId = ReadString(nativeState["location"] as JsonObject, "currentSettlementId");
+
+        if (menuId != "town" || !options.Contains("town_arena"))
+        {
+            // Only a Town can hold an Arena. Standing in one with no menu open is exactly the state a Native
+            // move to that same settlement turns into that menu, so ask for it rather than wait for a child.
+            if (menuId is not null || settlementId?.StartsWith("town_", StringComparison.Ordinal) != true) return null;
+            ledger.Trace.Add(new JsonObject
+            {
+                ["stage"] = "arena-entry-open-town-menu",
+                ["settlementId"] = settlementId,
+                ["gold"] = ReadDouble(nativeState["economy"] as JsonObject, "gold"),
+                ["members"] = members,
+                ["attempt"] = attempt
+            });
+            AgentHostHarnessProgressTrace.RecordPassiveObservation("arena-entry-open-town-menu",
+                (JsonObject)ledger.Trace[^1]!.DeepClone());
+            await entryClient.ExecuteArenaEntryActionAsync("menuSelect",
+                new JsonObject { ["MenuId"] = "town", ["OptionId"] = "town_arena" }, cancellationToken);
+            return null;
+        }
+
+        ledger.Trace.Add(new JsonObject
+        {
+            ["stage"] = "arena-entry-menu-select",
+            ["settlementId"] = settlementId,
+            ["gold"] = ReadDouble(nativeState["economy"] as JsonObject, "gold"),
+            ["members"] = members,
+            ["attempt"] = attempt
+        });
+        AgentHostHarnessProgressTrace.RecordPassiveObservation("arena-entry-menu-select",
+            (JsonObject)ledger.Trace[^1]!.DeepClone());
+        await entryClient.ExecuteArenaEntryActionAsync("menuSelect",
+            new JsonObject { ["MenuId"] = "town", ["OptionId"] = "town_arena" }, cancellationToken);
+
+        var deadline = DateTime.UtcNow.AddSeconds(ArenaMissionEntryTimeoutSeconds);
+        while (DateTime.UtcNow < deadline)
+        {
+            using var observation = await stateClient.ReadStateAsync(cancellationToken);
+            var observed = observation.RootElement.TryGetProperty("state", out var observedElement) &&
+                           observedElement.ValueKind == JsonValueKind.Object
+                ? JsonNode.Parse(observedElement.GetRawText())?.AsObject()
+                : null;
+            var observedContext = observed?["context"] as JsonObject;
+            if (ReadString(observedContext, "gameState") == "MissionState" &&
+                ReadBoolean(observedContext?["tournament"] as JsonObject, "available") == true)
+            {
+                var tournamentRequest = JsonNode.Parse(request.GetRawText())?.AsObject() ?? new JsonObject();
+                return await AgentHostTournamentLoop.RunAsync(
+                    JsonSerializer.SerializeToElement(tournamentRequest), stateClient, tournamentClient, provider, ledger, cancellationToken);
+            }
+            await Task.Delay(1000, cancellationToken);
+        }
+        ledger.Trace.Add(new JsonObject { ["stage"] = "arena-entry-no-tournament-visible", ["settlementId"] = settlementId });
+        AgentHostHarnessProgressTrace.RecordPassiveObservation("arena-entry-no-tournament-visible",
+            new JsonObject { ["settlementId"] = settlementId, ["attempt"] = attempt });
+        return null;
     }
 
     internal static bool IsSafeObjectiveRouteUnavailable(string objectiveId, string? termination, bool freeMap)
