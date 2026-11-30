@@ -1,6 +1,20 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.818
+Contract version: 7.819
+
+## Contract 7.819 — 父循环自己会花成长点（第一次"升级有后果"）
+
+7.818 只是让原生路径存在；这一条让 agent 真的去用它。`agenthost/NativeMailboxClient.cs` 的 `ValidateCampaignAction` 现在放行 `characterDevelopment` / `spendSkillFocus` / `spendHeroAttribute` / `selectPerk`（各自只接受精确参数，错参数有自己的 `native-*-arguments-invalid` 码），父 EYC 循环在每个目标子流程之前先跑 `RunHeroGrowthIfDueAsync`：
+
+- 属性点优先（偏好顺序 Control / Vigor / Endurance / Cunning / Social / Intelligence，最多 4 次）；
+- 专精点投给 `canAddFocus` 中 `learningRate` 最高的技能（每次 1 点，最多 8 次）；
+- `state == "Available"` 的 Perk 逐个选（最多 4 个）；
+- 每次动作都要求 `status == completed`，失败只记 `rejection` 不抛整轮；
+- 有动作时写进度事件 `hero-growth-applied`（focusSpent / attributesSpent / perksSelected / level / focusRemaining / rejection），并记 trace 同名。
+
+真机证据（`TestResults/20261201-011141-deterministic-eyc-ChronicleEycDev-opening-20261126`，确定性 provider）：父循环第一圈即 `hero-growth-applied`：actionsExecuted=1、focusSpent=1、level=1、focusRemaining=0——主角开局唯一的专精点被投进了技能，不再是永远挂着的数字。
+
+未验证：属性点与 Perk 两条分支（当前夹具角色 0 属性点、无可用 Perk），需要用升级后的存档验证；装备换新与兵种升级还没接进成长步骤。
 
 ## Contract 7.818 — 主角真的能变强了（属性点 / Perk 首次有原生路径）
 

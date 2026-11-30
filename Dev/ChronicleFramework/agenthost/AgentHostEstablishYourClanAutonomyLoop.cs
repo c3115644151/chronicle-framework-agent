@@ -1142,6 +1142,25 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                     if (ReadString(preflightResolution, "status") == "completed")
                         continue;
                 }
+                // Levelling without spending is the same as not levelling: the hero used to bank every Focus
+                // and Attribute point forever and never open a Perk, so an hour-long run left the character
+                // exactly as weak as it started (player feedback m26794). Spend them before any objective runs,
+                // because a stronger hero is what makes the later fights winnable.
+                var growthReceipt = await RunHeroGrowthIfDueAsync(client, elapsed.Token);
+                if (growthReceipt is not null)
+                {
+                    nativeActions += ReadInt(growthReceipt, "actionsExecuted", 0);
+                    AgentHostHarnessProgressTrace.RecordPassiveObservation("hero-growth-applied", (JsonObject)growthReceipt.DeepClone());
+                    ledger.Trace.Add(new JsonObject
+                    {
+                        ["stage"] = "hero-growth-applied",
+                        ["focusSpent"] = ReadInt(growthReceipt, "focusSpent", 0),
+                        ["attributesSpent"] = ReadInt(growthReceipt, "attributesSpent", 0),
+                        ["perksSelected"] = ReadInt(growthReceipt, "perksSelected", 0),
+                        ["level"] = ReadInt(growthReceipt, "level", 0),
+                        ["rejection"] = ReadString(growthReceipt, "rejection")
+                    });
+                }
                 // A child that failed inside a Native screen leaves it open, and every later child refuses
                 // the state: TestResults/20261130-203916 stopped at a gold-sale failure with the market
                 // InventoryState still up and no progress for fifteen minutes. Close a stray screen before
@@ -2777,6 +2796,131 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
             !state.TryGetProperty("storyModeEstablishClanStatus", out var status) || status.ValueKind != JsonValueKind.Object ||
             !status.TryGetProperty("status", out var value) || value.ValueKind != JsonValueKind.String) return null;
         return value.GetString();
+    }
+
+    // Spending the hero's own points is the only way a run makes the character stronger; nothing did it, so
+    // level-ups piled up as banked numbers (player feedback m26794).
+    private const int MaxFocusAllocationsPerGrowth = 8;
+    private const int MaxAttributeAllocationsPerGrowth = 4;
+    private const int MaxPerkSelectionsPerGrowth = 4;
+    private static readonly string[] GrowthAttributePreference = { "Control", "Vigor", "Endurance", "Cunning", "Social", "Intelligence" };
+
+    private static async Task<JsonObject?> RunHeroGrowthIfDueAsync(IAgentHostCampaignNativeClient client, CancellationToken cancellationToken)
+    {
+        JsonObject? before;
+        try
+        {
+            using var development = await client.ExecuteCampaignActionAsync("characterDevelopment", new JsonObject(), cancellationToken);
+            before = JsonNode.Parse(development.RootElement.GetRawText())?.AsObject()?["data"] as JsonObject;
+        }
+        catch (AgentHostException)
+        {
+            return null;
+        }
+        if (before is null) return null;
+
+        var focusBefore = ReadInt(before, "unspentFocusPoints", 0);
+        var attributeBefore = ReadInt(before, "unspentAttributePoints", 0);
+        var availablePerks = (before["skills"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
+            .SelectMany(skill => (skill["perks"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
+                .Where(perk => ReadString(perk, "state") == "Available")
+                .Select(perk => ReadString(perk, "id")))
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Select(id => id!)
+            .ToArray();
+        if (focusBefore <= 0 && attributeBefore <= 0 && availablePerks.Length == 0) return null;
+
+        var actionsExecuted = 0;
+        var focusSpent = 0;
+        var attributesSpent = 0;
+        var perksSelected = 0;
+        string? rejection = null;
+
+        if (attributeBefore > 0 && PickGrowthAttribute(before) is string attributeId)
+        {
+            for (var index = 0; index < Math.Min(attributeBefore, MaxAttributeAllocationsPerGrowth); index++)
+            {
+                if (!await TryHeroGrowthActionAsync(client, "spendHeroAttribute", new JsonObject { ["attributeId"] = attributeId }, cancellationToken, message => rejection = message)) break;
+                attributesSpent++;
+                actionsExecuted++;
+            }
+        }
+
+        if (focusBefore > 0)
+        {
+            var focusSkills = (before["skills"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
+                .Where(skill => ReadBoolean(skill, "canAddFocus"))
+                .OrderByDescending(skill => ReadDouble(skill, "learningRate"))
+                .Select(skill => ReadString(skill, "id"))
+                .Where(id => !string.IsNullOrWhiteSpace(id))
+                .Select(id => id!)
+                .Take(MaxFocusAllocationsPerGrowth)
+                .ToArray();
+            foreach (var skillId in focusSkills)
+            {
+                if (focusSpent >= focusBefore) break;
+                if (!await TryHeroGrowthActionAsync(client, "spendSkillFocus", new JsonObject { ["skillId"] = skillId, ["count"] = 1 }, cancellationToken, message => rejection = message)) continue;
+                focusSpent++;
+                actionsExecuted++;
+            }
+        }
+
+        foreach (var perkId in availablePerks.Take(MaxPerkSelectionsPerGrowth))
+        {
+            if (!await TryHeroGrowthActionAsync(client, "selectPerk", new JsonObject { ["perkId"] = perkId }, cancellationToken, message => rejection = message)) continue;
+            perksSelected++;
+            actionsExecuted++;
+        }
+
+        if (actionsExecuted == 0) return null;
+
+        using var afterDevelopment = await client.ExecuteCampaignActionAsync("characterDevelopment", new JsonObject(), cancellationToken);
+        var after = JsonNode.Parse(afterDevelopment.RootElement.GetRawText())?.AsObject()?["data"] as JsonObject;
+        return new JsonObject
+        {
+            ["actionsExecuted"] = actionsExecuted,
+            ["focusSpent"] = focusSpent,
+            ["attributesSpent"] = attributesSpent,
+            ["perksSelected"] = perksSelected,
+            ["level"] = ReadInt(after, "level", ReadInt(before, "level", 0)),
+            ["focusRemaining"] = ReadInt(after, "unspentFocusPoints", 0),
+            ["attributesRemaining"] = ReadInt(after, "unspentAttributePoints", 0),
+            ["rejection"] = rejection
+        };
+    }
+
+    private static async Task<bool> TryHeroGrowthActionAsync(
+        IAgentHostCampaignNativeClient client,
+        string action,
+        JsonObject arguments,
+        CancellationToken cancellationToken,
+        Action<string> onRejection)
+    {
+        try
+        {
+            using var response = await client.ExecuteCampaignActionAsync(action, arguments, cancellationToken);
+            var receipt = JsonNode.Parse(response.RootElement.GetRawText())?.AsObject() ?? new JsonObject();
+            var status = ReadString(receipt, "status");
+            if (status == "completed") return true;
+            onRejection(status + ": " + (ReadString(receipt, "message") ?? ReadString(receipt["failure"] as JsonObject, "reason") ?? action));
+            return false;
+        }
+        catch (AgentHostException exception)
+        {
+            onRejection(exception.Message);
+            return false;
+        }
+    }
+
+    private static string? PickGrowthAttribute(JsonObject development)
+    {
+        var attributes = (development["attributes"] as JsonArray ?? new JsonArray()).OfType<JsonObject>().ToArray();
+        foreach (var preferred in GrowthAttributePreference)
+        {
+            var match = attributes.FirstOrDefault(attribute => string.Equals(ReadString(attribute, "id"), preferred, StringComparison.Ordinal));
+            if (match is not null) return ReadString(match, "id");
+        }
+        return attributes.Select(attribute => ReadString(attribute, "id")).FirstOrDefault(id => !string.IsNullOrWhiteSpace(id));
     }
 
     internal static bool IsSafeObjectiveRouteUnavailable(string objectiveId, string? termination, bool freeMap)

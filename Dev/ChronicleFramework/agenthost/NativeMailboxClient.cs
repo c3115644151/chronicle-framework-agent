@@ -646,6 +646,21 @@ internal sealed class NativeMailboxClient : IAgentHostVillageToolsQuestNativeCli
             case "mapSettlementTargets" when arguments.Count == 0:
             case "continueSceneNotification" when arguments.Count == 0:
                 break;
+            // The hero's own development was unreachable from the Campaign loop, so every Focus and Attribute
+            // point stayed banked and no Perk was ever opened (player feedback m26794).
+            case "characterDevelopment" when arguments.Count == 0:
+                break;
+            case "spendSkillFocus" when arguments.Count == 2 && HasText(arguments, "skillId") &&
+                                        arguments["count"] is JsonValue focusCountNode && focusCountNode.TryGetValue<int>(out var focusCount) && focusCount >= 1:
+            case "spendHeroAttribute" when arguments.Count == 1 && HasText(arguments, "attributeId"):
+            case "selectPerk" when arguments.Count == 1 && HasText(arguments, "perkId"):
+                break;
+            case "spendSkillFocus":
+                throw new AgentHostException("native-spend-skill-focus-arguments-invalid", "spendSkillFocus requires only an observed skillId and a positive count.");
+            case "spendHeroAttribute":
+                throw new AgentHostException("native-spend-hero-attribute-arguments-invalid", "spendHeroAttribute requires only an observed attributeId.");
+            case "selectPerk":
+                throw new AgentHostException("native-select-perk-arguments-invalid", "selectPerk requires only an observed perkId.");
             case "incidentSelect" when arguments.Count == 1 &&
                                           arguments.TryGetPropertyValue("optionIndex", out var incidentOptionNode) &&
                                           incidentOptionNode is JsonValue incidentOptionValue &&
