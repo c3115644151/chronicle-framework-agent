@@ -1170,17 +1170,34 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                             var repairMenuId = ReadString(repairContext, "menuId");
                             var repairInventoryOpen = afterProvisionsState["inventoryScreen"] is not null;
                             if (!repairInventoryOpen && string.IsNullOrWhiteSpace(repairMenuId)) break;
+                            // Town menus leave through town_leave, villages through leave: a hardcoded "leave"
+                            // was rejected three times in TestResults/20261130-175530 and the market stayed open.
+                            // The EYC observation publishes the current menu as menuOptions (availableMenuOptions
+                            // is the raw Native name); accept either, then fall back to the option id itself.
+                            var repairOptions = afterProvisionsState["menuOptions"] as JsonArray
+                                ?? afterProvisionsState["availableMenuOptions"] as JsonArray
+                                ?? new JsonArray();
+                            var repairLeaveOption = repairOptions.OfType<JsonObject>()
+                                .FirstOrDefault(option => ReadBoolean(option, "isLeave") && !string.IsNullOrWhiteSpace(ReadString(option, "id")))
+                                is JsonObject leaveEntry
+                                ? ReadString(leaveEntry, "id")!
+                                : ReadString(repairOptions.OfType<JsonObject>()
+                                        .FirstOrDefault(option => (ReadString(option, "id") ?? string.Empty).EndsWith("leave", StringComparison.Ordinal)), "id")
+                                    ?? "leave";
+                            // The market screen closes through tradeCancelChanges: inventoryDone serves only the
+                            // postbattle Loot screen, and tradeCancel refuses while the committed buy still leaves
+                            // pending changes in the draft (TestResults/20261130-180733, 181335).
                             var repairAction = repairInventoryOpen
-                                ? new JsonObject { ["action"] = "inventoryDone", ["arguments"] = new JsonObject() }
+                                ? new JsonObject { ["action"] = "tradeCancelChanges", ["arguments"] = new JsonObject() }
                                 : new JsonObject
                                 {
                                     ["action"] = "menuSelect",
-                                    ["arguments"] = new JsonObject { ["menuId"] = repairMenuId, ["optionId"] = "leave" }
+                                    ["arguments"] = new JsonObject { ["menuId"] = repairMenuId, ["optionId"] = repairLeaveOption }
                                 };
                             using var repairResponse = repairInventoryOpen
-                                ? await provisioningActionClient.ExecuteTownTradeActionAsync("inventoryDone", new JsonObject(), elapsed.Token)
+                                ? await provisioningActionClient.ExecuteTownTradeActionAsync("tradeCancelChanges", new JsonObject(), elapsed.Token)
                                 : await provisioningActionClient.ExecuteTownTradeActionAsync("menuSelect",
-                                    new JsonObject { ["menuId"] = repairMenuId, ["optionId"] = "leave" }, elapsed.Token);
+                                    new JsonObject { ["menuId"] = repairMenuId, ["optionId"] = repairLeaveOption }, elapsed.Token);
                             var repairReceipt = JsonNode.Parse(repairResponse.RootElement.GetRawText())?.AsObject() ?? new JsonObject();
                             ledger.Trace.Add(new JsonObject
                             {
@@ -1188,7 +1205,8 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                                 ["nativeAction"] = ReadString(repairAction, "action"),
                                 ["menuId"] = repairMenuId,
                                 ["inventoryScreen"] = repairInventoryOpen,
-                                ["status"] = ReadString(repairReceipt, "status")
+                                ["status"] = ReadString(repairReceipt, "status"),
+                                ["message"] = ReadString(repairReceipt, "message") ?? ReadString(repairReceipt, "error")
                             });
                             using var afterRepair = await client.ReadStateAsync(elapsed.Token);
                             afterProvisionsState = afterRepair.RootElement.TryGetProperty("state", out var afterRepairElement) &&

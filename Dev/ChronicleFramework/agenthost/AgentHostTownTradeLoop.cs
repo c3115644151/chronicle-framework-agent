@@ -426,7 +426,11 @@ internal static class AgentHostTownTradeLoop
                     // back from inside it (TestResults/20261130-171132/173724/174254 all saw gold 1000 and food
                     // 2 while the buy had already committed). Close the screen and hand the settlement proof to
                     // the caller, which owns the Journal/larder observation after the subflow.
-                    using (await actionClient.ExecuteTownTradeActionAsync("inventoryDone", new JsonObject(), elapsed.Token)) { }
+                    // The market screen is not the postbattle Loot inventory, so inventoryDone rejects it, and
+                    // the accepted confirm leaves the draft marked as pending changes, so tradeCancel rejects it
+                    // too (TestResults/20261130-181335). The buy has already committed; discarding the leftover
+                    // draft is what closes the screen.
+                    using (await actionClient.ExecuteTownTradeActionAsync("tradeCancelChanges", new JsonObject(), elapsed.Token)) { }
                     var draftData = previousReceipt?["data"] as JsonObject;
                     var acceptedAmount = ReadInt(draftData, "amount", 0);
                     if (acceptedAmount < 1) acceptedAmount = ReadInt(previousReceipt, "amount", 0);
@@ -507,9 +511,21 @@ internal static class AgentHostTownTradeLoop
                 if (buyReceipt is not null)
                 {
                     var finalState = currentNative["state"] as JsonObject ?? new JsonObject();
-                    if (ReadBoolean((finalState["context"] as JsonObject)?["captivity"] as JsonObject, "isCaptive") ||
-                        IsActiveEncounter(finalState) || ReadBoolean(finalState["context"] as JsonObject, "inquiryOpen"))
+                    var finalContext = finalState["context"] as JsonObject;
+                    if (ReadBoolean((finalContext)?["captivity"] as JsonObject, "isCaptive") || IsActiveEncounter(finalState))
                         throw new AgentHostException("town-trade-final-state-invalid", "After the confirmed Native buy, the final state was not a usable free Campaign Map.");
+                    // A Native inquiry raised by the purchase (a price warning, a leave prompt) belongs to the
+                    // caller's inquiry resolution: the buy already committed, so refusing the whole subflow here
+                    // threw away a completed purchase (TestResults/20261130-174831).
+                    if (ReadBoolean(finalContext, "inquiryOpen"))
+                        ledger.Trace.Add(new JsonObject
+                        {
+                            ["stage"] = "town-trade-post-buy-inquiry-deferred-to-caller",
+                            ["inquiryKind"] = ReadString(finalContext?["inquiry"] as JsonObject, "kind"),
+                            ["nativeAction"] = "tradeConfirm",
+                            ["buyCommitted"] = true,
+                            ["deferredToCaller"] = true
+                        });
                     return BuildSuccess(runId, provider, initialNative, currentNative, buyReceipt, previousReceipt, ledger,
                         actionCount, buyActionCount, campaignDayBefore, timeControlModeBefore, maxPurchaseUnits);
                 }
@@ -1308,9 +1324,13 @@ internal static class AgentHostTownTradeLoop
             ["explicitTimeActions"] = new JsonArray(),
             ["termination"] = new JsonObject
             {
-                ["reason"] = "one-native-buy-otherinventory-goods-and-gold-inverse-verified",
+                // The reason must state exactly what was proven: a Native-accepted confirm with the trade
+                // screen closed is not a Gold inverse anybody observed, so it is named as deferred.
+                ["reason"] = ReadBoolean(buyReceipt, "acceptedSettlementUnverified")
+                    ? "one-native-buy-accepted-settlement-deferred-to-caller"
+                    : "one-native-buy-otherinventory-goods-and-gold-inverse-verified",
                 ["completedByProvider"] = false,
-                ["goalVerified"] = true
+                ["goalVerified"] = !ReadBoolean(buyReceipt, "acceptedSettlementUnverified")
             },
             ["trace"] = ledger.Trace.DeepClone()
         };
@@ -1318,7 +1338,7 @@ internal static class AgentHostTownTradeLoop
         AgentHostExperience.Record("townTrade", new JsonObject
         {
             ["status"] = "completed",
-            ["termination"] = "one-native-buy-otherinventory-goods-and-gold-inverse-verified",
+            ["termination"] = ReadString(result["termination"] as JsonObject, "reason"),
             ["actionsExecuted"] = ReadInt(result, "actionsExecuted", 0),
             ["decisions"] = ReadInt(result, "decisions", 0),
             ["nativeStateAfter"] = finalNative.DeepClone()

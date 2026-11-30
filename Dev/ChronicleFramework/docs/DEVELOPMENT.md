@@ -15,6 +15,17 @@ Contract version: 7.807
 验证：`dotnet agenthost/bin/Release/net8.0/ChronicleAgentHost.dll --provider-self-test` → `"passed":true`、EXIT=0。
 真机复验（`TestResults/20261130-171132` / `173724` / `174254` / `174831`）：买满仓确实成交（food 2 → 21.95），但**交易界面内的 state 读不到结果**——金币始终报 1000、食物仍报 2，因为集市/背包界面缓存了钱袋与干粮。所以“在界面里等金币逆差”这条思路本身不成立：`WaitForAcceptedTradeSettlementAsync` 已删除，改成接受 `accepted` 后**关掉界面**（`inventoryDone`）并把结算证明交给调用方（记 `town-trade-confirm-accepted-settlement-deferred-to-caller`，回执带 `acceptedSettlementUnverified`，不声称金币逆差）。当前卡点变成 `town-trade-final-state-invalid`：买入之后终态不是干净地图，下一步要查清它是集市菜单还是原生询问。
 
+### 界面收尾的三次否定（同轮取证）
+
+买入成交后终态仍停在集市界面，每次尝试都以拒绝告终，而拒绝原因本身把答案逼了出来：
+- `inventoryDone` → 拒绝：它只服务战后 Loot 背包，集市不是那个界面。
+- `tradeCancel` → 拒绝：`System.InvalidOperationException: Native Trade Inventory has pending changes; use tradeCancelChanges only after the Agent chooses to discard them`（`TestResults/20261130-181335` 的 trace 现在带 `message`）。
+- `tradeCancelChanges` → 通过，但随后 `companions` 报 `native-modal-out-of-scope / companion-native-modal`，整轮变成“供应→同伴被打断”的 6 秒循环（`TestResults/20261130-181605`，61 决策后仍未走出去）。
+
+同轮其它两处修复：`party-provisioning-screen-closed` 不再硬写 `optionId=leave`（城镇菜单是 `town_leave`，改写后仍不够——真正挡路的是 pending draft）；同伴腿的 checkpoint 读取不再因为回执非 completed 就整条腿失败（`companion-checkpoint-read-skipped`，搜索记忆只是优化，不是前置条件）。
+
+未解决：供应结束后仍有原生模态挡在地图上；下一步要查清这个模态是集市残余、还是买入触发的原生询问，而不是继续换关闭动作的名字。
+
 ## Contract 7.806 — 同伴腿不再把 400 个决策耗在同一扇关着的门上
 
 `TestResults/20261130-161944` 的 416 个原生动作里，**404 个属于 `companions`**：`missionNavigateToAgent` 192 次、`missionInteract` 186 次，全部针对同一个场景角色，而会话一次也没打开（provider 的 rationale 全是 `deterministic: fallback first action`）。整轮最后的失败码是 `companion-decision-budget-exhausted`——预算不是花在找同伴上，是被这一个死循环吃掉了。

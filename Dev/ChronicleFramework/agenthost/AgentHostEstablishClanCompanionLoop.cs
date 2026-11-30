@@ -753,11 +753,30 @@ internal static class AgentHostEstablishClanCompanionLoop
             if (checkpointClient is not null)
             {
                 using var checkpointReceipt = await checkpointClient.ReadCampaignCheckpointAsync(elapsed.Token);
-                campaignCheckpoint = AgentHostCampaignCheckpointCodec.ReadFromNativeReceipt(checkpointReceipt.RootElement);
-                storedCompanionJournalFingerprint = AgentHostEycCompanionSearchMemory.ReadJournalFingerprint(campaignCheckpoint);
-                storedCompanionJournalSnapshot = AgentHostEycCompanionSearchMemory.ReadJournalSnapshot(campaignCheckpoint);
-                noCandidateTownIds.UnionWith(AgentHostEycCompanionSearchMemory.ReadNoCandidateTownIds(campaignCheckpoint));
-                unaffordableHeroGold = AgentHostEycCompanionSearchMemory.ReadUnaffordableHeroGold(campaignCheckpoint);
+                if (ReadString(checkpointReceipt.RootElement, "status") == "completed")
+                    campaignCheckpoint = AgentHostCampaignCheckpointCodec.ReadFromNativeReceipt(checkpointReceipt.RootElement);
+                else
+                {
+                    // A preserved Companion search memory is an optimisation, not a precondition: when Native
+                    // answers a checkpoint read without a completed payload (an open settlement menu left by a
+                    // previous leg did it in TestResults/20261130-175530) the leg starts with a fresh memory
+                    // instead of failing the whole objective.
+                    campaignCheckpoint = null;
+                    ledger.Trace.Add(new JsonObject
+                    {
+                        ["stage"] = "companion-checkpoint-read-skipped",
+                        ["nativeAction"] = "readCampaignCheckpoint",
+                        ["nativeActionStatus"] = ReadString(checkpointReceipt.RootElement, "status"),
+                        ["memoryReused"] = false
+                    });
+                }
+                if (campaignCheckpoint is not null)
+                {
+                    storedCompanionJournalFingerprint = AgentHostEycCompanionSearchMemory.ReadJournalFingerprint(campaignCheckpoint);
+                    storedCompanionJournalSnapshot = AgentHostEycCompanionSearchMemory.ReadJournalSnapshot(campaignCheckpoint);
+                    noCandidateTownIds.UnionWith(AgentHostEycCompanionSearchMemory.ReadNoCandidateTownIds(campaignCheckpoint));
+                    unaffordableHeroGold = AgentHostEycCompanionSearchMemory.ReadUnaffordableHeroGold(campaignCheckpoint);
+                }
             }
             await provider.CheckConfiguredModelAsync(elapsed.Token);
             while (ledger.Decisions < maxDecisions)
