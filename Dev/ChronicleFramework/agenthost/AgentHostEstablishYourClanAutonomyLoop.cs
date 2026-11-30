@@ -19,6 +19,9 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
     internal const double MinimumPartyFoodDays = 5d;
     internal const int MinimumGoldForProvisions = 60;
     internal const int MaxProvisioningPurchaseUnits = 20;
+    // Buy for twelve days: a ten-day larder only just clears the eight-day recruitment floor, so the party
+    // would spend its life one market short of being allowed to grow.
+    internal const double ProvisioningTargetDays = 12d;
     internal const int MaxProvisioningAttempts = 6;
     // Provisions may never take the purse below this: without coin the party cannot recruit, travel or trade,
     // so emptying it to buy grain ends the run instead of feeding it (TestResults/20261130-234317).
@@ -1231,7 +1234,13 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                         // is units eaten per day (TestResults/20261130-233905: food 1.95, inventory 1, change -0.05
                         // for one member). Ten days of food is therefore members * 0.05 * 10 units, not one unit
                         // per member.
-                        var targetFoodUnits = (int)Math.Ceiling(10d * membersForFood * 0.05d);
+                        // Measure the larder instead of assuming how much a unit feeds: two members burn a unit in
+                        // about two days (food 1.95 with inventory 1, TestResults/20261201-000657), not ten.
+                        var provisioningInventory = ReadDouble(provisioningState["party"] as JsonObject, "foodInventory");
+                        var daysPerFoodUnit = provisioningInventory >= 1 && provisioningFood > 0 ? provisioningFood / provisioningInventory : 0d;
+                        var targetFoodUnits = daysPerFoodUnit > 0
+                            ? (int)Math.Ceiling(ProvisioningTargetDays / daysPerFoodUnit)
+                            : (int)Math.Ceiling(ProvisioningTargetDays * membersForFood * 0.25d);
                         provisioningRequest["maxPurchaseUnits"] = Math.Clamp(targetFoodUnits, 5, MaxProvisioningPurchaseUnits * 2);
                         // A nearly empty larder may spend down to the hard floor, but never the last coins: gold 0
                         // leaves the party unable to recruit, travel or trade, and the whole loop stops
@@ -2782,7 +2791,7 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
             // A bandit that interrupted travel, plus the pursuit/disengage attempt that followed, leaves the
             // route blocked for now but the goal reachable: block this leg and let the planner pick another
             // instead of failing the whole EYC run (TestResults/20261130-151949 died exactly here).
-            return termination is "native-journal-refresh-pending" or "native-tavern-entry-transition-not-observed" or "recruitment-route-unavailable" or "companion-route-unavailable" or "companion-model-stopped" or "recruitment-model-stopped" or "recruitment-model-stopped-with-safe-actions" or "party-capacity-blocked-until-renown" or "recruitment-gold-reserve-kept-for-provisions" or "native-visible-hostile-bandit-interrupted-settlement-move" or "provider-failure-returned-to-map" or "companion-provider-failure-returned-to-map";
+            return termination is "native-journal-refresh-pending" or "native-tavern-entry-transition-not-observed" or "recruitment-route-unavailable" or "companion-route-unavailable" or "companion-model-stopped" or "recruitment-model-stopped" or "recruitment-model-stopped-with-safe-actions" or "party-capacity-blocked-until-renown" or "recruitment-gold-reserve-kept-for-provisions" or "recruitment-food-floor-kept-for-provisions" or "native-visible-hostile-bandit-interrupted-settlement-move" or "provider-failure-returned-to-map" or "companion-provider-failure-returned-to-map";
         return false;
     }
 

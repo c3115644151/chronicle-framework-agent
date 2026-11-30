@@ -1,6 +1,24 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.817
+Contract version: 7.818
+
+## Contract 7.818 — 主角真的能变强了（属性点 / Perk 首次有原生路径）
+
+玩家反馈（m26794）："我从未看到过 agent 升级士兵、给自己升级专精和技能，亦或者换上更好的装备"。核实结果：`characterDevelopment` 观察、`spendSkillFocus`、`upgradeTroop`、`heroEquipmentOptions` 这些能力早就存在，但**属性点与 Perk 选择在 mod 里根本没有动作**，而且没有一条目标链用过其中任何一个——所以角色永远只会跑腿，不会变强。
+
+本轮补齐缺失的原生路径（`mod/Actions/ChronicleAgentProtocol.Actions.CharacterDeveloper.cs`）：
+
+- `spendHeroAttribute{attributeId}`：`HeroDeveloper.AddAttribute(attribute, 1)`，提交后要求属性值 +1 且未分配属性点 -1，否则抛错。
+- `selectPerk{perkId}`：`HeroDeveloper.AddPerk(perk)`，拒绝已拥有 / 已选替代 perk / 技能等级不足，提交后要求 `hero.GetPerkValue(perk)` 为真。
+- 两者都进 `mod/Protocol/ChronicleAgentProtocol.Dispatch.cs` 分发，并在 `harness/Agent-Cli.ps1` 暴露为 `-Action spendHeroAttribute -AttributeId …` / `-Action selectPerk -PerkId …`（此前 CLI 连 `spendSkillFocus` 都没有入口，这些能力在验收链上等于不存在）。
+
+真机证据（`TestResults/_tmp/probe-growth.ps1` / `probe-growth-focus.ps1`，存档 `saveauto2`，进程 21468）：
+
+- `characterDevelopment`：level 1、unspentAttributePoints 0、unspentFocusPoints 1。
+- `spendHeroAttribute Control`：`rejected`（没有属性点，守卫生效）。
+- `spendSkillFocus Athletics ×1`：`completed`，Athletics focus 2→3、unspentFocusPoints 1→0、learningRate 4.75→6。**主角第一次在原生层真的变强。**
+
+未验证：`selectPerk` 尚未在有可用 perk 的角色上执行过；属性点分配只验证了拒绝路径（夹具角色 0 点）。Host 侧接线（成长子流程）还没做。
 
 ## Contract 7.817 — 粮草底线与可持续门槛
 

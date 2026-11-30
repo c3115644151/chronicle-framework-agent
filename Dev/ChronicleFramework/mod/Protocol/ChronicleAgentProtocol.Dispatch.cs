@@ -106,6 +106,12 @@ internal sealed partial class ChronicleAgentProtocol
             case "spendSkillFocus":
                 HandleSpendSkillFocus(behavior, commandId, action, command);
                 break;
+            case "spendHeroAttribute":
+                HandleSpendHeroAttribute(behavior, commandId, action, command);
+                break;
+            case "selectPerk":
+                HandleSelectPerk(behavior, commandId, action, command);
+                break;
             case "partyUpgradeOptions":
                 HandlePartyUpgradeOptions(behavior, commandId, action, command);
                 break;

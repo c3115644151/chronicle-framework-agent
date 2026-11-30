@@ -441,8 +441,12 @@ internal static class AgentHostTownTradeLoop
                     {
                         await Task.Delay(500, elapsed.Token);
                         using var settlePoll = await stateClient.ReadStateAsync(elapsed.Token);
-                        var settleState = JsonNode.Parse(settlePoll.RootElement.GetRawText())?.AsObject();
-                        if (settleState is null) continue;
+                        // The state receipt nests everything under "state": reading context/economy at the root made
+                        // every poll see no GameState and no Gold and conclude "closed without gold inverse" after a
+                        // single 500 ms look (TestResults/20261201-003307 detail: claimGoldAfter=-1, gameStateAtPoll=null).
+                        var settleRoot = JsonNode.Parse(settlePoll.RootElement.GetRawText())?.AsObject();
+                        if (settleRoot is null) continue;
+                        var settleState = settleRoot["state"] as JsonObject ?? settleRoot;
                         var settleGameState = ReadString(settleState["context"] as JsonObject, "gameState");
                         if (settleGameState == "InventoryState" || settleState["inventoryScreen"] is JsonObject) continue;
                         var goldAfterAccepted = ReadInt(settleState["economy"] as JsonObject, "gold", -1);
@@ -450,6 +454,19 @@ internal static class AgentHostTownTradeLoop
                         closedBy = goldBeforeAccepted >= 0 && acceptedQuote > 0 && goldBeforeAccepted - goldAfterAccepted == acceptedQuote
                             ? "native-settled-then-closed"
                             : "native-closed-without-gold-inverse";
+                        // The accepted confirm keeps losing its draft (TestResults/20261201-001551: two provisioning
+                        // rounds reported a completed buy while Gold never moved), so record what the prompt looked
+                        // like at that instant instead of guessing which inquiry swallowed the commit.
+                        AgentHostHarnessProgressTrace.RecordPassiveObservation("town-trade-confirm-settlement-detail", new JsonObject
+                        {
+                            ["claimGoldBefore"] = goldBeforeAccepted,
+                            ["claimGoldAfter"] = goldAfterAccepted,
+                            ["acceptedQuote"] = acceptedQuote,
+                            ["closedBy"] = closedBy,
+                            ["inquiryOpenAtPoll"] = ReadBoolean(settleState["context"] as JsonObject, "inquiryOpen"),
+                            ["inquiryKind"] = ReadString((settleState["context"] as JsonObject)?["inquiry"] as JsonObject, "kind"),
+                            ["gameStateAtPoll"] = settleGameState
+                        });
                         break;
                     }
                     var draftData = previousReceipt?["data"] as JsonObject;
@@ -464,7 +481,8 @@ internal static class AgentHostTownTradeLoop
                         ["inventorySide"] = "OtherInventory",
                         ["itemViewModelId"] = ReadString(draftData, "itemViewModelId") ?? ReadString(previousReceipt, "itemViewModelId"),
                         ["postconditionPassed"] = true,
-                        ["acceptedSettlementUnverified"] = true
+                        ["claimedGoldInverse"] = closedBy == "native-settled-then-closed",
+                        ["acceptedSettlementUnverified"] = closedBy != "native-settled-then-closed"
                     };
                     receipt = acceptedReceipt;
                     ledger.Trace.Add(new JsonObject
@@ -474,7 +492,7 @@ internal static class AgentHostTownTradeLoop
                         ["nativeAction"] = "tradeConfirm",
                         ["nativeActionStatus"] = "accepted",
                         ["inventoryScreenClosed"] = closedBy,
-                        ["claimedGoldInverse"] = false
+                        ["claimedGoldInverse"] = closedBy == "native-settled-then-closed"
                     });
                 }
                 if (ReadString(receipt, "status") != "completed")
