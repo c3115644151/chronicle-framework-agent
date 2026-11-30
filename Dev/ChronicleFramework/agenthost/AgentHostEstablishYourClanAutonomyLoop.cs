@@ -1150,6 +1150,7 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                 if (growthReceipt is not null)
                 {
                     nativeActions += ReadInt(growthReceipt, "actionsExecuted", 0);
+                    AgentHostGrowthRecord.Record(growthReceipt);
                     AgentHostHarnessProgressTrace.RecordPassiveObservation("hero-growth-applied", (JsonObject)growthReceipt.DeepClone());
                     ledger.Trace.Add(new JsonObject
                     {

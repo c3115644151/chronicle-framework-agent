@@ -175,6 +175,8 @@ internal static class AgentHostLiveStatus
                 // The four original StoryMode Journal legs, straight from the observation, so the panel shows
                 // goal progress in the game's own terms instead of a paragraph of prose.
                 ["objectives"] = DescribeObjectives(observation),
+                // What the hero gained, in the player's own terms: level, points actually spent, troops upgraded.
+                ["growth"] = AgentHostGrowthRecord.Snapshot(),
                 ["recent"] = SnapshotRecentSteps()
             },
             ["budget"] = new JsonObject

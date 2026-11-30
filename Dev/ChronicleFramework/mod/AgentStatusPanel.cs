@@ -306,7 +306,12 @@ internal static class ChronicleAgentStatusPanel
         var objectives = ObjectiveLines(progress);
         if (objectives.Count == 0) lines.Add("  暂无任务进度");
         else lines.AddRange(objectives);
-        lines.Add("");
+        var growth = GrowthLine(progress);
+        if (growth.Length > 0)
+        {
+            lines.Add(growth);
+            lines.Add("");
+        }
         lines.Add("【正在做】" + DescribePhase(Text(root, "phase")));
         lines.Add("【这一步】" + DescribeDecision(debug?["decision"]));
         lines.Add("【为什么】" + RationaleOnly(Text(root, "thinking")));
@@ -322,6 +327,21 @@ internal static class ChronicleAgentStatusPanel
         lines.Add("【用量】模型 " + Trim(Text(root, "modelId"), 26) + " · Token " + Raw(budget, "promptTokens") + "+" + Raw(budget, "completionTokens") +
             " · 动作 " + Raw(budget, "allowedActionCount") + " / 控制 " + Raw(budget, "allowedControlCount"));
         return string.Join(Environment.NewLine, lines);
+    }
+
+    // A run that never shows the character changing reads as pointless repetition, so the panel states what the
+    // hero actually gained: level and the points the agent has really spent (player feedback m26794).
+    private static string GrowthLine(JObject progress)
+    {
+        var growth = Object(progress, "growth");
+        if (growth == null) return string.Empty;
+        var level = Raw(growth, "level");
+        var focus = Raw(growth, "focusSpent");
+        var attributes = Raw(growth, "attributesSpent");
+        var perks = Raw(growth, "perksSelected");
+        var troops = Raw(growth, "troopsUpgraded");
+        if (level == "—" && focus == "—" && attributes == "—" && perks == "—" && troops == "—") return string.Empty;
+        return "【成长】等级 " + level + " · 专精 +" + focus + " · 属性 +" + attributes + " · Perk +" + perks + " · 升兵 +" + troops;
     }
 
     // The player's eye lands on one thing first: whether the agent needs them. Everything else is context.
