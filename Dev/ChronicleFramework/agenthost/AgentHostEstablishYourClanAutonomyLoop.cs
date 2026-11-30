@@ -28,9 +28,10 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
     internal const double ProvisioningTargetDays = 12d;
     internal const int MaxProvisioningAttempts = 6;
     internal const int MaxArenaEntryAttempts = 2;
-    // Entrance is free but the walk costs days; enter only while the party is still too poor to equip a
-    // full roster, not on every town visit.
-    internal const double ArenaIncomeGoldGap = 250;
+    // Entrance is free and the prize is the only income the party cannot lose to a bandit, so the trigger is
+    // a roster still short of the objective rather than a purse threshold: TestResults/20261201-055817 stood in
+    // town_ES3 with 16 options and 690 Gold and skipped the door because the purse was "too healthy".
+    internal const int ArenaEntryPartyTarget = 20;
     internal const int ArenaMissionEntryTimeoutSeconds = 45;
     // Provisions may never take the purse below this: without coin the party cannot recruit, travel or trade,
     // so emptying it to buy grain ends the run instead of feeding it (TestResults/20261130-234317).
@@ -1224,7 +1225,7 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                     if (ReadString(arenaContext, "menuId") == "town" && arenaOptions.Contains("town_arena") &&
                         !ReadBoolean(arenaContext, "encounterActive") && !ReadBoolean(arenaContext, "inquiryOpen") &&
                         !ReadBoolean(arenaContext, "escapeMenuOpen") && !IsPlayerCaptive(current.RootElement) &&
-                        double.IsFinite(arenaGold) && arenaGold < ArenaIncomeGoldGap && arenaMembers >= 1)
+                        double.IsFinite(arenaGold) && arenaMembers >= 1 && arenaMembers < ArenaEntryPartyTarget)
                     {
                         arenaEntryAttempts++;
                         ledger.Trace.Add(new JsonObject
@@ -1280,10 +1281,13 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                     // Town without an open menu is exactly the state a Native move to that same settlement turns
                     // into that menu, so ask for it instead of waiting for a child to leave it dangling.
                     var arenaStandingSettlementId = ReadString(arenaState["location"] as JsonObject, "currentSettlementId");
-                    if (ReadString(arenaContext, "menuId") is null && !string.IsNullOrWhiteSpace(arenaStandingSettlementId) &&
+                    // Only a Town can hold an Arena, and the attempt cap keeps a Village menu from being
+                    // reopened in a loop with the stray-menu repair.
+                    var arenaStandingSettlementIsTown = arenaStandingSettlementId?.StartsWith("town_", StringComparison.Ordinal) == true;
+                    if (ReadString(arenaContext, "menuId") is null && arenaStandingSettlementIsTown && !string.IsNullOrWhiteSpace(arenaStandingSettlementId) &&
                         !ReadBoolean(arenaContext, "encounterActive") && !ReadBoolean(arenaContext, "inquiryOpen") &&
                         !ReadBoolean(arenaContext, "escapeMenuOpen") && !IsPlayerCaptive(current.RootElement) &&
-                        double.IsFinite(arenaGold) && arenaGold < ArenaIncomeGoldGap && arenaMembers >= 1 &&
+                        double.IsFinite(arenaGold) && arenaMembers >= 1 && arenaMembers < ArenaEntryPartyTarget &&
                         client is IAgentHostTownTradeNativeClient arenaMenuClient)
                     {
                         arenaEntryAttempts++;
