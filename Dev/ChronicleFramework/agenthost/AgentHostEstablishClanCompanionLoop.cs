@@ -10,6 +10,10 @@ internal static class AgentHostEstablishClanCompanionLoop
 {
     private const double MinimumCompanionNavigationProgressDistance = 0.1d;
     private const int MaxCompanionNavigationNoProgressAttempts = 2;
+    // Native navigation can answer "completed" while the agent never gets closer, and the distance-based guard
+    // never fires when the observation carries no distance: TestResults/20261201-033840 spent 125 decisions
+    // asking to walk to the same agent one second at a time. Cap the repeats, then drop that hero.
+    private const int MaxCompanionNavigationRepeats = 6;
     private const int MaxTavernMissionStartupWaits = 20;
     private const int MaxTavernEntryTransitionWaits = 10;
     private const string QuestId = "rebuild_player_clan_storymode_quest";
@@ -702,6 +706,8 @@ internal static class AgentHostEstablishClanCompanionLoop
         double? navigationProgressStartDistance = null;
         var rejectedProviderDecisions = 0;
         var rejectedActionDecisions = 0;
+        string? lastNavigationSignature = null;
+        var navigationRepeats = 0;
         var missionWaitPending = false;
         var tavernMissionStartupWaits = 0;
         JsonObject? decisionFeedback = null;
@@ -1318,6 +1324,32 @@ internal static class AgentHostEstablishClanCompanionLoop
                     continue;
                 }
                 rejectedActionDecisions = 0;
+
+                if (action == "missionNavigateToAgent" && !string.IsNullOrWhiteSpace(targetHeroId))
+                {
+                    var navigationSignature = targetHeroId + "|" + ReadInt(arguments, "AgentIndex", -1);
+                    navigationRepeats = navigationSignature == lastNavigationSignature ? navigationRepeats + 1 : 1;
+                    lastNavigationSignature = navigationSignature;
+                    if (navigationRepeats > MaxCompanionNavigationRepeats)
+                    {
+                        excludedHeroes.Add(targetHeroId!);
+                        ledger.Trace.Add(new JsonObject
+                        {
+                            ["stage"] = "companion-navigation-repeat-excluded",
+                            ["heroId"] = targetHeroId,
+                            ["repeats"] = navigationRepeats,
+                            ["nativeActionSent"] = false
+                        });
+                        navigationRepeats = 0;
+                        lastNavigationSignature = null;
+                        continue;
+                    }
+                }
+                else
+                {
+                    navigationRepeats = 0;
+                    lastNavigationSignature = null;
+                }
 
                 JsonDocument response;
                 var actionStarted = DateTime.UtcNow.ToString("O");

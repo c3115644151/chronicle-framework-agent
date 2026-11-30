@@ -1,7 +1,14 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.833
+Contract version: 7.834
 
+## Contract 7.834 — 同一个同伴走不到就换人，不再一秒一次地空走
+
+`20261201-033840` 出现新式空转：连续 125 个决策全是 `missionNavigateToAgent{AgentIndex:1, DurationSeconds:8}`，每秒一条，任务子流程一个都没完成。原有的"无进展"守卫只在观察里带距离时才生效——那次观察没有可用距离，`EvaluateNavigationNoProgress` 恒返回 0，于是永远重试。
+
+改动（`agenthost/AgentHostEstablishClanCompanionLoop.cs`）：新增 `MaxCompanionNavigationRepeats = 6`，对"同一个 heroId + 同一个 AgentIndex"的连续导航计数；超过 6 次就把该 hero 加进排除集合、记 trace `companion-navigation-repeat-excluded` 并重新规划，不再把整轮预算耗在一个走不到的同伴身上。
+
+真机证据：`TestResults/20261201-034529`（改动后开跑）——供给成交（金币 1000→10、食物 13.95 天、队伍 10 人），`companions completed native-companion-journal-target-met` 在 53 个决策内完成，没有再现 125 次空走。
 ## Contract 7.833 — 让决策者看得见对面有多少人
 
 `20261201-032909` 里十人队再次被团灭，但这次不是主动追击——是被土匪**撞上**的强制遭遇。追查决策链：`Test-ShouldAttack` 用 `nearbyParties` 找遭遇队伍的人数，可被撞上的那支队伍并不一定出现在 nearby 列表里，于是 `enemyMembers` 恒为 0，`members+1 >= enemy+2` 恒成立 → 永远选开打。
