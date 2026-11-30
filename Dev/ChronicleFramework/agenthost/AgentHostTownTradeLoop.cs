@@ -426,10 +426,27 @@ internal static class AgentHostTownTradeLoop
                     // back from inside it (TestResults/20261130-171132/173724/174254 all saw gold 1000 and food
                     // 2 while the buy had already committed). Close the screen and hand the settlement proof to
                     // the caller, which owns the Journal/larder observation after the subflow.
-                    // Which close Native accepts depends on whether the committed buy left a pending draft:
-                    // 181335 needed tradeCancelChanges, 184019 rejected it with "no pending changes to discard”.
-                    // Try the exact closes in order and keep the one Native completed.
-                    var closedBy = await CloseTradeInventoryAsync(actionClient, elapsed.Token);
+                    // Do not discard anything here: a zero-model probe (probe-trade-settle.ps1) showed that a
+                    // committed confirm closes the screen by itself and that tradeCancelChanges afterwards is
+                    // refused because there is nothing left to discard. An accepted confirm is a queued commit,
+                    // so wait for Native to close the screen instead of cancelling the queue.
+                    string? closedBy = null;
+                    var goldBeforeAccepted = ReadInt(state["economy"] as JsonObject, "gold", -1);
+                    for (var poll = 0; poll < 12; poll++)
+                    {
+                        await Task.Delay(500, elapsed.Token);
+                        using var settlePoll = await stateClient.ReadStateAsync(elapsed.Token);
+                        var settleState = JsonNode.Parse(settlePoll.RootElement.GetRawText())?.AsObject();
+                        if (settleState is null) continue;
+                        var settleGameState = ReadString(settleState["context"] as JsonObject, "gameState");
+                        if (settleGameState == "InventoryState" || settleState["inventoryScreen"] is JsonObject) continue;
+                        var goldAfterAccepted = ReadInt(settleState["economy"] as JsonObject, "gold", -1);
+                        var acceptedQuote = Math.Abs(ReadInt(previousReceipt?["data"] as JsonObject, "nativeTransactionAmount", 0));
+                        closedBy = goldBeforeAccepted >= 0 && acceptedQuote > 0 && goldBeforeAccepted - goldAfterAccepted == acceptedQuote
+                            ? "native-settled-then-closed"
+                            : "native-closed-without-gold-inverse";
+                        break;
+                    }
                     var draftData = previousReceipt?["data"] as JsonObject;
                     var acceptedAmount = ReadInt(draftData, "amount", 0);
                     if (acceptedAmount < 1) acceptedAmount = ReadInt(previousReceipt, "amount", 0);
@@ -462,6 +479,16 @@ internal static class AgentHostTownTradeLoop
                         // The quote numbers are the whole question when Native refuses a draft; record them
                         // with the receipt so the next run answers it instead of guessing.
                         var quotedOffers = previousReceipt?["data"] as JsonObject;
+                        AgentHostHarnessProgressTrace.RecordPassiveObservation("town-trade-quote-rejected-detail", new JsonObject
+                        {
+                            ["requestedAmount"] = ReadInt(arguments, "amount", 0),
+                            ["requestedItemViewModelId"] = ReadString(arguments, "itemViewModelId"),
+                            ["screenPlayerGold"] = ReadInt(previousReceipt?["data"] as JsonObject, "playerGold", -1),
+                            ["stateGold"] = ReadInt(state["economy"] as JsonObject, "gold", -1),
+                            ["nativeMessage"] = ReadString(receipt, "message") ?? ReadString(receipt, "error"),
+                            ["unitPrice"] = ReadInt((previousReceipt?["data"]?["buyOffers"] as JsonArray)?.OfType<JsonObject>()
+                                .FirstOrDefault(offer => ReadString(offer, "viewModelItemId") == ReadString(arguments, "itemViewModelId")), "inventoryLogicUnitPrice", -1)
+                        });
                         ledger.Trace.Add(new JsonObject
                         {
                             ["stage"] = "town-trade-quote-rejected-detail",
@@ -805,9 +832,13 @@ internal static class AgentHostTownTradeLoop
     {
         if (offer is null || playerGold < 0) return 0;
         var stock = ReadInt(offer, "stock", 0);
-        var unitPrice = ReadInt(offer, "inventoryLogicUnitPrice", 0);
+        // The VM's logic unit price is not what the draft charges: TestResults/20261130-220153 asked for 20
+        // grain against 510 Gold, believing 25.5 per unit, and Native refused the quote. Take the larger of
+        // the two published prices and leave one unit of slack so a rounding or a price tick cannot push the
+        // draft over the purse.
+        var unitPrice = Math.Max(ReadInt(offer, "inventoryLogicUnitPrice", 0), ReadInt(offer, "nativeItemCost", 0));
         if (stock < 1 || unitPrice <= 0) return 0;
-        var affordable = playerGold / unitPrice;
+        var affordable = playerGold / unitPrice - 1;
         var cap = Math.Min(stock, Math.Min(affordable, Math.Clamp(maxPurchaseUnits, 1, MaxPurchaseUnitsCeiling)));
         return cap < 1 ? 0 : cap;
     }

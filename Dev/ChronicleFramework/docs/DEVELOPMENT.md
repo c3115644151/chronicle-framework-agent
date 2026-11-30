@@ -1,6 +1,14 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.811
+Contract version: 7.812
+
+## Contract 7.812 — 报价留一个单位的余量
+
+`TestResults/20261130-220153` 里供应第二次起每次被拒，进度文件现在能直接读出数字：`requestedAmount=20`、`screenPlayerGold=510`、`requestedItemViewModelId=grain`，而 Native 报 `The Native Trade quote exceeds MainHero's current Gold`。510/20 ≈ 25.5，说明按 `inventoryLogicUnitPrice` 算出的份数，和草稿实际扣款（`nativeItemCost` 可能更高，且价格会跳动）对不上。
+
+改动（`agenthost/AgentHostTownTradeLoop.cs`）：`PurchaseCap` 取 `max(inventoryLogicUnitPrice, nativeItemCost)` 作为单价，并把可负担份数减一（`playerGold / unitPrice - 1`）。这样报价最多只会比钱袋少一份，不会被一次价格跳动顶穿。
+
+真机（`TestResults/20261130-220820`）：`town-trade-quote-rejected-detail` 计数为 **0**，供应不再报 `town-trade-native-action-rejected`。
 
 ## Contract 7.811 — 报价用交易屏自己的金币，且商品与数量必须同源
 
