@@ -9,6 +9,7 @@ Contract version: 7.809
 机制：Host 为决策窗口写 `agent-pace.json` 让 mod 停表，停表落地后引擎里留下的是 `FastForwardStop`；租约（60 秒）到期后 Host 不再续，但**没有任何人清除这个标记**——`ChronicleAgentTravelPace.Tick` 在 `FastForwardStop` 下不推快进（7.802 的约定），而 `StopFastForward` 因为 `_fastForward=false` 直接返回，只会撤销自己设过的快进，撤不掉别人留下的停表请求。于是“队伍在移动、时钟却是停的”可以无限持续，这正是玩家反复说的“角色很久不动”。
 
 改动（`mod/ChronicleAgentTravelPace.cs`）：在计算 `moving` 之前，若当前模式是 `FastForwardStop` 且**没有** `TimeControlModeLock`、无遭遇、无询问、不在定居点内、且 Host 租约已到期，就把模式恢复成 `StoppablePlay` 并记 `agent-travel-pace|resume-from-fast-forward-stop|moving=<bool>`。恢复之后同一 tick 会重新判断是否该推快进，不需要第二次机会。
+同轮操作面：`harness/Test-AgentLiveModelLoop.ps1` 与 `harness/Test-AgentHostCampaignLoopEvaluation.ps1` 的 `-MaxProviderDecisions` 上限从 800 拉到 4000。真机 `TestResults/20261130-201911` 在 400 决策内把声望从 20 推到 25.374、队伍到 18 人、日期推进 5.5 天，并且计划器一直在真正推进；但声望 50 需要约 14 场胜利，400 决策只够四场，所以拓宽预算是阶段①的前提。
 
 ## Contract 7.808 — 模态在子流程之前解决，关屏不再靠猜
 

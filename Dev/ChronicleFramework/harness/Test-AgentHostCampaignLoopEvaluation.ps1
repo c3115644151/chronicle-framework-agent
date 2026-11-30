@@ -17,7 +17,7 @@ param(
     [switch]$FixtureOpponent,
     # StoryMode autonomy keeps the MCM decision cap unless the caller budgets a longer
     # continuation, which the Renown grind through Native bandit fights needs.
-    [ValidateRange(0,800)][int]$MaxProviderDecisions = 0
+    [ValidateRange(0,4000)][int]$MaxProviderDecisions = 0
 )
 
 $ErrorActionPreference = 'Stop'
