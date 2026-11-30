@@ -1274,6 +1274,31 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                         });
                         continue;
                     }
+                    // The parent rarely sees the Town menu: a child slice opens it and closes it inside its own
+                    // dispatch, so the arena door above almost never became visible (TestResults/20261201-054909
+                    // ran 73 decisions with the menu recorded 16 options and no entry attempt). Standing in a
+                    // Town without an open menu is exactly the state a Native move to that same settlement turns
+                    // into that menu, so ask for it instead of waiting for a child to leave it dangling.
+                    var arenaStandingSettlementId = ReadString(arenaState["location"] as JsonObject, "currentSettlementId");
+                    if (ReadString(arenaContext, "menuId") is null && !string.IsNullOrWhiteSpace(arenaStandingSettlementId) &&
+                        !ReadBoolean(arenaContext, "encounterActive") && !ReadBoolean(arenaContext, "inquiryOpen") &&
+                        !ReadBoolean(arenaContext, "escapeMenuOpen") && !IsPlayerCaptive(current.RootElement) &&
+                        double.IsFinite(arenaGold) && arenaGold < ArenaIncomeGoldGap && arenaMembers >= 1 &&
+                        client is IAgentHostTownTradeNativeClient arenaMenuClient)
+                    {
+                        arenaEntryAttempts++;
+                        ledger.Trace.Add(new JsonObject
+                        {
+                            ["stage"] = "arena-entry-open-town-menu",
+                            ["settlementId"] = arenaStandingSettlementId,
+                            ["gold"] = arenaGold,
+                            ["attempt"] = arenaEntryAttempts
+                        });
+                        using var arenaMenuReceipt = await arenaMenuClient.ExecuteTownTradeActionAsync("move",
+                            new JsonObject { ["settlementId"] = arenaStandingSettlementId }, elapsed.Token);
+                        await Task.Delay(1500, elapsed.Token);
+                        continue;
+                    }
                 }
                 // A child that failed inside a Native screen leaves it open, and every later child refuses
                 // the state: TestResults/20261130-203916 stopped at a gold-sale failure with the market
