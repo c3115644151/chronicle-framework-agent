@@ -2964,7 +2964,10 @@ internal static class AgentHostBattleSimulationLoop
         var state = native["state"] as JsonObject;
         var context = state?["context"] as JsonObject;
         var timeMode = ReadString(native, "timeControlMode") ?? ReadString(context, "timeControlMode");
-        if (state is null || context is null || timeMode is null or "Stop" ||
+        // Native reports the raw mode: a pause requested while the party was fast-forwarding comes back
+        // as FastForwardStop, which is the engine's "stop the fast forward" request and holds the clock
+        // exactly like Stop. Reading only Stop re-paused every iteration and livelocked the loop.
+        if (state is null || context is null || timeMode is null or "Stop" or "FastForwardStop" ||
             ReadString(context, "gameState") != "MapState" || !string.IsNullOrWhiteSpace(ReadString(context, "menuId")) ||
             ReadBoolean(context, "encounterActive") || ReadBoolean(context, "escapeMenuOpen") || ReadBoolean(context, "inquiryOpen") ||
             ReadBoolean(context, "isWaitMenu") || ReadBoolean(context, "isWaitActive") ||

@@ -1,6 +1,20 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.801
+Contract version: 7.802
+
+## Contract 7.802 — 把“时钟已停”当成一个事实，而不是一个字符串
+
+7.801 修好了 pause 的校验，紧接着暴露出**同一个根因的另一半**：`ShouldPauseForVisibleHostileDecision` 用 `timeControlMode is "Stop"` 判断“要不要暂停”，而 Native 报的是**原始模式名**。一次成功暂停后模式是 `FastForwardStop`（引擎的“停止快进”请求，实际上就是停表），判定却认为还在跑，于是每轮再 pause 一次、`continue` 回到循环头——决策数不增长，整轮活锁（`TestResults/20261130-145238`：06:55Z 之后信箱里只剩 pause/state 往返）。
+
+改动（一个概念，两个消费者）：
+- `agenthost/AgentHostBattleSimulationLoop.cs` 的 `ShouldPauseForVisibleHostileDecision`：`Stop` 与 `FastForwardStop` 都算停表；
+- `mod/ChronicleAgentTravelPace.cs`：`FastForwardStop` 下不再推 `StoppableFastForward`，否则 mod 会把 Host 刚停下的窗口重新顶起来。
+
+同轮把**被抓之后**的处理接上：EYC 父循环在 `incidentBattleSimulation` 返回后若玩家仍是囚犯，不再只把目标标成不可用，而是委派 `AgentHostCaptivityRecoveryLoop`（`planObjectiveAfterRecovery: false`，prisoner_wait / 赎金 / 荒野逃脱这些 Native 菜单由它负责），trace `incident-bandit-captivity-recovered` / `incident-bandit-captivity-recovery-incomplete`。客户端不支持该接口时以 `incident-bandit-captivity-client-unavailable` 明确失败，不静默跳过。
+
+真机（`TestResults/20261130-150533`，确定性 provider、160 决策 / 231 动作）：hideout 路线第一次**打赢**——两次 `incidentBanditPursuitSimulation completed battle-and-captivity-resolved-and-verified`，renown 20 → 22.032 → 23.259。整轮以 `recruitment-decision-budget-exhausted` 结束，不是战斗或时钟问题：队伍在 renown 23 时又想扩员，而容量仍被 `party-capacity-blocked-until-renown` 挡着（需要 50 点声望升 clanTier 1）。
+
+未解决：声望 23/50，还差 27 点（约 12 场胜利）；扩员与声望的顺序仍需收敛，否则决策预算会被空转的招募腿吃掉。
 
 ## Contract 7.801 — 藏身处是 renown 唯一不靠运气的目标；顺带修好 pause 校验读错字段
 

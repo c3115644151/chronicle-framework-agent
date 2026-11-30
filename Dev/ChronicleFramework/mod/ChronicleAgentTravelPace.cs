@@ -50,9 +50,12 @@ internal static class ChronicleAgentTravelPace
                 return;
             }
             var hostOwnsInput = ChroniclePlayerInputOwnership.AgentOwnsInputForPace;
+            // FastForwardStop is the engine's "stop the fast forward" request: the clock is held, and
+            // pushing StoppableFastForward over it would fight the Host's own decision window.
             var moving = hostOwnsInput && mainParty.IsMoving && !campaign.TimeControlModeLock &&
                          mainParty.CurrentSettlement is null &&
                          campaign.TimeControlMode != CampaignTimeControlMode.Stop &&
+                         campaign.TimeControlMode != CampaignTimeControlMode.FastForwardStop &&
                          !PlayerEncounter.IsActive &&
                          !ChronicleInquiryAdapter.IsInquiryOpen;
             // Why the pace is not taking over is the whole question when the player says the party looks frozen:

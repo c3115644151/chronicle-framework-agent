@@ -1919,14 +1919,33 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                         using var afterIncidentBattle = await client.ReadStateAsync(elapsed.Token);
                         if (IsPlayerCaptive(afterIncidentBattle.RootElement))
                         {
+                            // Losing the fight is a legitimate outcome; the run only dies if the body
+                            // stays a prisoner. The captivity subflow owns those Native menus
+                            // (prisoner wait, ransom offer, wilderness escape), so hand the body to it
+                            // and keep the objective loop alive instead of abandoning the goal.
                             MarkObjectiveUnavailable(objectiveId, afterIncidentBattle.RootElement);
+                            if (client is not IAgentHostCaptivityRecoveryNativeClient captivityClient)
+                                return BuildResult("failed", "incident-bandit-captivity-client-unavailable", false,
+                                    "The player was captured but this Host client cannot drive the Native captivity menus.",
+                                    "incident-bandit-captivity-client-unavailable", journalObjectives, snapshot, differences);
+                            var captivityRecovery = await AgentHostCaptivityRecoveryLoop.RunAsync(
+                                incidentBattleRequest.RootElement, client, captivityClient, questDetailsClient, provider, ledger, elapsed.Token,
+                                planObjectiveAfterRecovery: false);
+                            AgentHostHarnessProgressTrace.RecordObjectiveSubflowResult("incidentBattleCaptivityRecovery", captivityRecovery);
+                            ledger.AdoptDelegated(captivityRecovery);
+                            nativeActions += ReadInt(captivityRecovery, "actionsExecuted", 0);
+                            using var afterCaptivityRecovery = await client.ReadStateAsync(elapsed.Token);
+                            var freedFromCaptivity = !IsPlayerCaptive(afterCaptivityRecovery.RootElement);
                             ledger.Trace.Add(new JsonObject
                             {
-                                ["stage"] = "incident-bandit-battle-returned-player-captive",
+                                ["stage"] = freedFromCaptivity ? "incident-bandit-captivity-recovered" : "incident-bandit-captivity-recovery-incomplete",
                                 ["interruptedObjectiveId"] = objectiveId,
-                                ["replayedChildActions"] = false,
-                                ["nextStep"] = "native-captivity-recovery"
+                                ["recoveryStatus"] = ReadString(captivityRecovery, "status"),
+                                ["recoveryTermination"] = ReadString(captivityRecovery, "termination"),
+                                ["freedFromCaptivity"] = freedFromCaptivity,
+                                ["replayedChildActions"] = false
                             });
+                            if (freedFromCaptivity) continue;
                             continue;
                         }
                         if (ReadString(incidentBattle, "termination") == "native-encounter-left-no-battle")
