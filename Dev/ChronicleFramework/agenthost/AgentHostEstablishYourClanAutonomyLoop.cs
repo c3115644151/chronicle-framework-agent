@@ -16,7 +16,9 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
     // party that starves cannot win the fights Renown needs; 60 Gold buys a market stack, 20 units.
     // Five days of rations is where a growing party starts to look thin; the opening fixture itself
     // starts near one day, so provisioning has to run before the first hiring spree, not after it.
-    internal const double MinimumPartyFoodDays = 5d;
+    // Must sit above the recruitment floor, or the party deadlocks one larder short of being allowed to grow:
+    // food 7.95 days blocked every hire while provisioning only woke below five (TestResults/20261201-031552).
+    internal const double MinimumPartyFoodDays = 8d;
     internal const int MinimumGoldForProvisions = 60;
     internal const int MaxProvisioningPurchaseUnits = 20;
     // Buy for twelve days: a ten-day larder only just clears the eight-day recruitment floor, so the party

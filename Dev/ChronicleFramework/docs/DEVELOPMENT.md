@@ -1,7 +1,16 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.830
+Contract version: 7.831
 
+## Contract 7.831 — 供给阈值必须高于招募门槛，否则队伍饿着长不大
+
+`20261201-031552` 暴露的死锁：食物 7.95 天 → `recruitment-food-floor-kept-for-provisions` 每轮拦下募兵；而供给只在食物 < 5 天才启动（`MinimumPartyFoodDays = 5`），于是既不能募兵也不去补粮，队伍永远停在 1 人。两个阈值互相看不见对方。
+
+修法：`MinimumPartyFoodDays` 5 → **8**，与 `RecruitmentFoodFloorDays` 对齐——粮草低于招募门槛时就触发补粮（目标 12 天），补完再募兵。
+
+真机证据（`TestResults/20261201-032432`，确定性 provider）：`partyProvisioning completed`，食物 13.95 天、金币 10，**队伍从 1 人长到 10 人**——第一次由买粮、吃够、募兵这条链自己把队伍拉起来。
+
+风险（未验证）：金币 10、10 人的组合很脆，下一场战斗或一次补粮就可能破产；需要观察它是否会自己挣回金币。
 ## Contract 7.830 — 冻住时至少留下「最后一个动作」
 
 连跑两次都在同一个症状上停住：进度文件不再增长，`agent-live-status.json` 停在某个 phase，游戏进程还活着。既没有异常，也没有失败码——因为 Host 是在**等一个永远不回的原生调用**，而当时没有任何记录说明那是哪一个动作。
