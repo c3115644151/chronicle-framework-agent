@@ -1,6 +1,14 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.805
+Contract version: 7.806
+
+## Contract 7.806 — 同伴腿不再把 400 个决策耗在同一扇关着的门上
+
+`TestResults/20261130-161944` 的 416 个原生动作里，**404 个属于 `companions`**：`missionNavigateToAgent` 192 次、`missionInteract` 186 次，全部针对同一个场景角色，而会话一次也没打开（provider 的 rationale 全是 `deterministic: fallback first action`）。整轮最后的失败码是 `companion-decision-budget-exhausted`——预算不是花在找同伴上，是被这一个死循环吃掉了。
+
+改动（`agenthost/AgentHostEstablishClanCompanionLoop.cs`）：新增 `interactAttemptsWithoutConversation` 计数与 `const int MaxInteractAttemptsWithoutConversation = 3`。每次 `missionInteract` 成功后对目标 `heroId` 累加；到 3 次仍没换来会话，就把该角色加入 `excludedHeroes` 并记 `companion-interact-without-conversation-excluded`（带 `heroId`/`attempts`/`nativeAction`），目录随即转向下一个候选或 `missionLeave` 换城镇。会话真正打开处（`selectedHeroId = conversationHeroId`）把该计数清零，避免把“能聊但没雇”的角色也误封。
+
+这是有界尝试，不是判定谁不可雇：三次交互拿不到会话，说明当前场景的交互路径在这具身体上不通，继续重复只会把整轮预算烧光。
 
 ## Contract 7.805 — 不选一条算错的腿：容量已满且声望不够时，PartySize 排在后面
 

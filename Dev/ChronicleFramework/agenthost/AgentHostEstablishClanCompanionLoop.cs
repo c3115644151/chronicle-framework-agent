@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -677,6 +677,11 @@ internal static class AgentHostEstablishClanCompanionLoop
         var visitedTowns = new HashSet<string>(StringComparer.Ordinal);
         var noCandidateTownIds = new HashSet<string>(StringComparer.Ordinal);
         var excludedHeroes = new HashSet<string>(StringComparer.Ordinal);
+        // A scene where interaction never opens a conversation is a dead end: TestResults/20261130-161944
+        // spent 186 missionInteract and 192 missionNavigateToAgent actions on the same hero before the
+        // decision budget ran out. Three tries without a conversation is enough to move on.
+        var interactAttemptsWithoutConversation = new Dictionary<string, int>(StringComparer.Ordinal);
+        const int MaxInteractAttemptsWithoutConversation = 3;
         var unaffordableHeroGold = new Dictionary<string, int>(StringComparer.Ordinal);
         var unaffordableCheckpointDirty = false;
         var checkpointClient = campaignClient as IAgentHostCampaignCheckpointNativeClient;
@@ -1014,7 +1019,11 @@ internal static class AgentHostEstablishClanCompanionLoop
                     }
                 }
                 if (gameState == "MissionState" && ReadConversation(state) is JsonObject conversation && ReadString(conversation, "heroId") is string conversationHeroId)
+                {
                     selectedHeroId = conversationHeroId;
+                    // The conversation opened, so the interaction did work for this hero.
+                    interactAttemptsWithoutConversation.Remove(conversationHeroId);
+                }
                 if (missionTransitionPending && (gameState != "MissionState" || state["mission"]?["leave"] is JsonObject leaveState && !ReadBoolean(leaveState, "active")))
                     missionTransitionPending = false;
 
@@ -1354,6 +1363,22 @@ internal static class AgentHostEstablishClanCompanionLoop
                         selectedHeroId = targetHeroId;
                         interactTargetHeroId = targetHeroId;
                         sceneAgentsReceipt = null;
+                        if (!string.IsNullOrWhiteSpace(targetHeroId))
+                        {
+                            var attempts = interactAttemptsWithoutConversation.TryGetValue(targetHeroId!, out var prior) ? prior + 1 : 1;
+                            interactAttemptsWithoutConversation[targetHeroId!] = attempts;
+                            if (attempts >= MaxInteractAttemptsWithoutConversation)
+                            {
+                                excludedHeroes.Add(targetHeroId!);
+                                ledger.Trace.Add(new JsonObject
+                                {
+                                    ["stage"] = "companion-interact-without-conversation-excluded",
+                                    ["heroId"] = targetHeroId,
+                                    ["attempts"] = attempts,
+                                    ["nativeAction"] = "missionInteract"
+                                });
+                            }
+                        }
                     }
                     else if (action == "missionLeave")
                     {
