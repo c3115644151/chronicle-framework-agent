@@ -1,7 +1,18 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.842
+Contract version: 7.843
 
+## Contract 7.843 — 锦标赛切片存在，但 EYC 够不到它（结构事实）
+
+想用竞技场奖金当战斗外的收入口，核查结果：
+
+- `AgentHostTournamentLoop` 完整存在（`tournamentJoin / tournamentSkipRound / tournamentSkipAllRounds / tournamentWatchRound / tournamentLeave`），`NativeMailboxClient` 也实现了 `IAgentHostTournamentNativeClient`；
+- 但它的动作目录只在 **`gameState == MissionState`** 且有可见锦标赛（`tournament.available == true`）时才非空（`agenthost/AgentHostTournamentLoop.cs:197-205`）；
+- EYC 父循环从来没有"从城镇菜单进入竞技场"这条动作，所以 EYC 永远走不到那个 Mission。
+
+结论：竞技场奖金**现阶段不能当作收入来源**；要让它可用，先得有一条"进城 → 选竞技场 → 进 Mission"的有界入口，再交给现有切片。这条入口是本轮核实出来的下一步，不新造流程。
+
+同轮经济事实（承接 7.842）：开局 1000 金里 310 花在 12 份粮、约 680 花在募到 10 人，余额 10；要扩到 20 人还差约 680 金，而当前唯一潜在收入（战利品、竞技场奖金）都不可达。
 ## Contract 7.842 — 把经济账算清楚：钱是被募兵吃掉的，不是被粮吃掉
 
 真机读数（`20261201-043834`）：供给成交 `claimGoldBefore=1000 claimGoldAfter=690 acceptedQuote=310`（12 份 × 26），随后队伍募到 10 人、金币只剩 **10**。也就是说 690−10=680 金是**募兵**花掉的（约 68 金/人），不是被粮食吃掉的。
