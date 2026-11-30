@@ -1,6 +1,24 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.823
+Contract version: 7.824
+
+## Contract 7.824 — 换装提交回路打通（原生实证）
+
+7.822/7.823 判定修好后缺的最后一块是"提交真的生效"。用一趟原生往返证完（`TestResults/_tmp/probe-equip-roundtrip.ps1`，存档 saveauto3）：
+
+```
+slot=0 item=small_flat_heater_shield v969
+UNEQUIP completed → COMMIT-UNEQUIP completed
+EQUIP-TARGET small_flat_heater_shield v969
+EQUIP completed → COMMIT-EQUIP completed
+VERIFY slot=0 item=small_flat_heater_shield v969
+```
+
+即：`inventoryOpen → heroEquipmentOptions → unequipHeroItem → inventoryConfirm` 之后，该槽真的变空；再 `equipHeroItem → inventoryConfirm` 之后，重开背包读到的槽位又持有同一件（itemId 与价值一致）。装备的"卸下—装上—提交"三个原生调用都能被 Host 走通并回读验证。
+
+同轮的市场侧面事实（`probe-market-gear.ps1`，saveauto3 与开局夹具）：城镇买入报价里装备类的 `nativeTooltipType` 取值是 `Weapon / Shield / HeadArmor / Cape / BodyArmor / HandArmor / LegArmor / HorseHarness / Animal`（货物才是 `Goods`），这是"买装备再换装"判定的正确词表；两次读到的 `playerGold` 都是 0，所以没有发起购买。
+
+未验证：在"背包里确有更优装备"的条件下让成长步骤自动发起换装并落地（下一步用带金币的存档买一件 BodyArmor 再验证）。
 
 ## Contract 7.823 — 别拿 UI 分类去比装备槽类型
 
