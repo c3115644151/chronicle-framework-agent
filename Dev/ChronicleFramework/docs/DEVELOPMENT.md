@@ -1,6 +1,14 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.808
+Contract version: 7.809
+
+## Contract 7.809 — 没人持有的停表标记会解冻
+
+`TestResults/20261130-184832` 跑到 `native-visible-hostile-bandit-interrupted-settlement-move` 之后停住：探针读到 `MapState` + `timeControlMode=FastForwardStop` + `isMoving=true` + 回合目标仍在，日期不动、观察窗口空等、mod 日志停在 10:51:09Z。
+
+机制：Host 为决策窗口写 `agent-pace.json` 让 mod 停表，停表落地后引擎里留下的是 `FastForwardStop`；租约（60 秒）到期后 Host 不再续，但**没有任何人清除这个标记**——`ChronicleAgentTravelPace.Tick` 在 `FastForwardStop` 下不推快进（7.802 的约定），而 `StopFastForward` 因为 `_fastForward=false` 直接返回，只会撤销自己设过的快进，撤不掉别人留下的停表请求。于是“队伍在移动、时钟却是停的”可以无限持续，这正是玩家反复说的“角色很久不动”。
+
+改动（`mod/ChronicleAgentTravelPace.cs`）：在计算 `moving` 之前，若当前模式是 `FastForwardStop` 且**没有** `TimeControlModeLock`、无遭遇、无询问、不在定居点内、且 Host 租约已到期，就把模式恢复成 `StoppablePlay` 并记 `agent-travel-pace|resume-from-fast-forward-stop|moving=<bool>`。恢复之后同一 tick 会重新判断是否该推快进，不需要第二次机会。
 
 ## Contract 7.808 — 模态在子流程之前解决，关屏不再靠猜
 

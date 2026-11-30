@@ -49,6 +49,23 @@ internal static class ChronicleAgentTravelPace
                 StopFastForward(campaign, "host-lease");
                 return;
             }
+            // A stop request nobody owns must not outlive the Host's decision window: FastForwardStop left
+            // behind by a pause freezes the Campaign while mainParty.IsMoving stays true
+            // (TestResults/20261130-184832 watched a moving party for minutes with a stopped clock), and the
+            // restore path below cannot clear it because it only undoes this class's own fast-forward.
+            if (campaign.TimeControlMode == CampaignTimeControlMode.FastForwardStop &&
+                !campaign.TimeControlModeLock && !PlayerEncounter.IsActive &&
+                !ChronicleInquiryAdapter.IsInquiryOpen && mainParty.CurrentSettlement is null &&
+                !HostWantsStoppedWindow())
+            {
+                campaign.TimeControlMode = CampaignTimeControlMode.StoppablePlay;
+                _fastForward = false;
+                if ((DateTime.UtcNow - _lastProbeUtc).TotalSeconds >= 5)
+                {
+                    _lastProbeUtc = DateTime.UtcNow;
+                    ChronicleDiagnostics.Write("agent-travel-pace|resume-from-fast-forward-stop|moving=" + mainParty.IsMoving);
+                }
+            }
             var hostOwnsInput = ChroniclePlayerInputOwnership.AgentOwnsInputForPace;
             // FastForwardStop is the engine's "stop the fast forward" request: the clock is held, and
             // pushing StoppableFastForward over it would fight the Host's own decision window.
