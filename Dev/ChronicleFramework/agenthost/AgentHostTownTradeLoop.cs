@@ -420,8 +420,19 @@ internal static class AgentHostTownTradeLoop
                 var receipt = ParseObject(actionResponse.RootElement);
                 actionCount++;
                 if (action == "tradeConfirm" && ReadString(receipt, "status") == "accepted")
-                    throw new AgentHostException("town-trade-confirm-accepted-unsupported",
-                        "Native returned accepted instead of completed for tradeConfirm; this buy profile does not resolve inquiries or treat an accepted receipt as a committed purchase.");
+                {
+                    // A full-load buy settles across a Native frame: the confirm answers accepted first and
+                    // fills the postcondition counters later (TestResults/20261130-171132 bought food 2 -> 21.95
+                    // and still reported unsupported). Verify the settlement from the Campaign state instead of
+                    // inventing counts the accepted receipt never carried.
+                    var settledData = await WaitForAcceptedTradeSettlementAsync(stateClient, state, previousReceipt, elapsed.Token)
+                        ?? throw new AgentHostException("town-trade-confirm-settlement-unverified",
+                            "Native accepted the Trade confirm but the Campaign state never showed the quoted Gold inverse, so the buy could not be verified.");
+                    var completedReceipt = receipt.DeepClone().AsObject();
+                    completedReceipt["status"] = "completed";
+                    completedReceipt["data"] = settledData;
+                    receipt = completedReceipt;
+                }
                 if (ReadString(receipt, "status") != "completed")
                     throw new AgentHostException("town-trade-native-action-rejected", $"Native rejected the current {action} action; no replay was attempted.");
 
@@ -463,16 +474,6 @@ internal static class AgentHostTownTradeLoop
                 if (action == "tradeConfirm")
                 {
                     var data = receipt["data"] as JsonObject ?? new JsonObject();
-                    if (ReadString(receipt, "status") == "accepted")
-                    {
-                        // A full-load buy settles across a Native frame: the confirm answers accepted first and
-                        // fills the postcondition fields later (TestResults/20261130-171132 bought food 2 -> 21.95
-                        // and was still reported unsupported). Verify the settlement from the Campaign state
-                        // instead of inventing counts the accepted receipt never carried.
-                        data = await WaitForAcceptedTradeSettlementAsync(stateClient, state, previousReceipt, elapsed.Token)
-                            ?? throw new AgentHostException("town-trade-confirm-settlement-unverified",
-                                "Native accepted the Trade confirm but the Campaign state never showed the quoted Gold inverse, so the buy could not be verified.");
-                    }
                     if (!VerifyBuyConfirmReceipt(previousReceipt, data))
                         throw new AgentHostException("town-trade-native-commit-unverified", "Native Trade did not confirm one buy with exact Gold inverse, OtherInventory and market count changes and unchanged Campaign time.");
                     buyReceipt = data.DeepClone() as JsonObject;
