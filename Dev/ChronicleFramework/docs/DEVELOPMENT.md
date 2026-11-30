@@ -1,6 +1,12 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.809
+Contract version: 7.810
+
+## Contract 7.810 — 分派之前先清掉别人留下的原生界面
+
+`TestResults/20261130-203916` 在 `gold failed gold-sale-model-action-invalid` 之后彻底停住：探针读到 `GameState=InventoryState`、`timeControlMode=Stop`、目标村落仍在，进度文件 15 分钟没有新行。也就是说某个子流程在集市界面里失败后把界面留在那儿，之后每个子流程都拒绝这个状态，而父循环只会继续分派——和 7.808 修掉的询问模态是同一类问题，只是这次是界面而不是模态。
+
+改动（`agenthost/AgentHostEstablishYourClanAutonomyLoop.cs`）：循环开头新增“杂物界面清理”。若当前是 `InventoryState` 或带 `inventoryScreen`，用 `AgentHostTownTradeLoop.CloseTradeInventoryAsync` 依序试三个精确关闭动作；若是菜单，就从 `menuOptions`/`availableMenuOptions` 里取 `isLeave`（或 id 以 `leave` 结尾）的项发 `menuSelect`。真正关掉才 `continue`，并记 `native-stray-inventory-screen-closed` / `native-stray-menu-left`（带 `nativeAction`、`gameState`、`menuId`）；关不掉就照常往下走，不假装成功。
 
 ## Contract 7.809 — 没人持有的停表标记会解冻
 

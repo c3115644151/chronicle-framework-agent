@@ -1136,6 +1136,55 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                     if (ReadString(preflightResolution, "status") == "completed")
                         continue;
                 }
+                // A child that failed inside a Native screen leaves it open, and every later child refuses
+                // the state: TestResults/20261130-203916 stopped at a gold-sale failure with the market
+                // InventoryState still up and no progress for fifteen minutes. Close a stray screen before
+                // dispatching, using the exact closes the profile offers instead of guessing one.
+                if (current.RootElement.TryGetProperty("state", out var strayElement) &&
+                    strayElement.ValueKind == JsonValueKind.Object &&
+                    JsonNode.Parse(strayElement.GetRawText())?.AsObject() is JsonObject strayState &&
+                    client is IAgentHostTownTradeNativeClient strayTradeClient)
+                {
+                    var strayContext = strayState["context"] as JsonObject;
+                    var strayGameState = ReadString(strayContext, "gameState");
+                    var strayMenuId = ReadString(strayContext, "menuId");
+                    string? strayClosedBy = null;
+                    string? strayCloseStage = null;
+                    if (strayGameState == "InventoryState" || strayState["inventoryScreen"] is JsonObject || strayState["inventoryScreen"] is JsonArray)
+                    {
+                        strayClosedBy = await AgentHostTownTradeLoop.CloseTradeInventoryAsync(strayTradeClient, elapsed.Token);
+                        strayCloseStage = "native-stray-inventory-screen-closed";
+                    }
+                    else if (!string.IsNullOrWhiteSpace(strayMenuId))
+                    {
+                        var strayOptions = strayState["menuOptions"] as JsonArray ?? strayState["availableMenuOptions"] as JsonArray ?? new JsonArray();
+                        var strayLeave = ReadString(strayOptions.OfType<JsonObject>()
+                            .FirstOrDefault(option => ReadBoolean(option, "isLeave") && !string.IsNullOrWhiteSpace(ReadString(option, "id")))
+                            ?? strayOptions.OfType<JsonObject>()
+                                .FirstOrDefault(option => (ReadString(option, "id") ?? string.Empty).EndsWith("leave", StringComparison.Ordinal)), "id");
+                        if (!string.IsNullOrWhiteSpace(strayLeave))
+                        {
+                            using var strayLeaveReceipt = await strayTradeClient.ExecuteTownTradeActionAsync("menuSelect",
+                                new JsonObject { ["menuId"] = strayMenuId, ["optionId"] = strayLeave }, elapsed.Token);
+                            if (ReadString(JsonNode.Parse(strayLeaveReceipt.RootElement.GetRawText()) as JsonObject ?? new JsonObject(), "status") == "completed")
+                                strayClosedBy = "menuSelect:" + strayLeave;
+                            strayCloseStage = "native-stray-menu-left";
+                        }
+                    }
+                    if (strayClosedBy is not null)
+                    {
+                        nativeActions++;
+                        ledger.Trace.Add(new JsonObject
+                        {
+                            ["stage"] = strayCloseStage,
+                            ["nativeAction"] = strayClosedBy,
+                            ["gameState"] = strayGameState,
+                            ["menuId"] = strayMenuId,
+                            ["replayedChildActions"] = false
+                        });
+                        continue;
+                    }
+                }
                 if (provisioningAttempts < MaxProvisioningAttempts &&
                     client is IAgentHostCampaignNativeClient provisioningStateClient &&
                     client is IAgentHostTownTradeNativeClient provisioningActionClient)
