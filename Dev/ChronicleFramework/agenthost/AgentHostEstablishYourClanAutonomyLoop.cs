@@ -1271,8 +1271,14 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                         // A nearly empty larder may spend down to the hard floor, but never the last coins: gold 0
                         // leaves the party unable to recruit, travel or trade, and the whole loop stops
                         // (TestResults/20261130-234317 sat at gold 0 with a starving party).
+                        // Keep powder dry for recruiting: a full purse spent on grain leaves a ten-man party with
+                        // ten coins and no way to grow or fight (TestResults/20261201-043208). Emergency rations
+                        // still take what they need, but a normal top-up takes at most a third of the purse.
                         var provisioningFloor = provisioningFood < 2d ? MinimumGoldSurvivalFloor : MinimumGoldSurvivalFloor * 2;
-                        provisioningRequest["maxSpendGold"] = Math.Max(0, (int)Math.Floor(provisioningGold - provisioningFloor));
+                        var provisioningBudget = provisioningFood < 2d
+                            ? provisioningGold - provisioningFloor
+                            : Math.Min(provisioningGold * 0.35d, provisioningGold - provisioningFloor);
+                        provisioningRequest["maxSpendGold"] = Math.Max(0, (int)Math.Floor(provisioningBudget));
                         // Only food feeds the party; the cheapest offer in a market is usually clay or hides.
                         provisioningRequest["requireFood"] = true;
                         using var provisioningDocument = JsonDocument.Parse(provisioningRequest.ToJsonString());

@@ -1,7 +1,14 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.841
+Contract version: 7.842
 
+## Contract 7.842 — 把经济账算清楚：钱是被募兵吃掉的，不是被粮吃掉
+
+真机读数（`20261201-043834`）：供给成交 `claimGoldBefore=1000 claimGoldAfter=690 acceptedQuote=310`（12 份 × 26），随后队伍募到 10 人、金币只剩 **10**。也就是说 690−10=680 金是**募兵**花掉的（约 68 金/人），不是被粮食吃掉的。
+
+据此加了一条预算规则（`agenthost/AgentHostEstablishYourClanAutonomyLoop.cs`）：正常情况下补粮最多花掉钱包的 35%（低于 2 天饥荒时仍按保命底线尽力买），把金币留给募兵。本轮该上限未成为约束（310 < 350），所以这次跑动的数字与上轮相同。
+
+**真正的结论**：从 10 人扩到 20 人（容量上限）还差约 680 金，而当前没有任何收入来源——战利品要靠打仗、打仗要靠队伍、队伍要靠钱。这个环必须有一个不依赖战斗的收入口，下一轮的落点就是它。
 ## Contract 7.841 — 小股土匪可以按对等兵力打
 
 3:2 与 1.5 倍门槛叠加之后出现了另一个死结：十人队找不到"少于七人"的匪帮，于是**一场不打、永远 1 级**；而不打仗就没有经验、没有战利品、没有金币（`20261201-042606` 跑到 126 决策，金币 0、renown 20）。
