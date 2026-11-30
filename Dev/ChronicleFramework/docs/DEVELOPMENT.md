@@ -1,7 +1,14 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.839
+Contract version: 7.840
 
+## Contract 7.840 — 决策层也要求 1.5 倍兵力才应战
+
+Host 的追击判据已经提到 3:2（7.837），但**遭遇菜单**里的选择是确定性 provider 自己做的：`Test-ShouldAttack` 原来只要 `members + 1 >= enemy + 2` 就选开打，于是十人队被强制遭遇时仍然应战，一次就打到只剩 1 人（`20261201-042150`）。
+
+改动（`harness/Test-AgentDeterministicProvider.ps1`）：判据改为 `members + 1 >= 1.5 * enemy + 2`，与 Host 的 3:2 保持一致；兵力不占明显优势就选离开。
+
+证据：`DETERMINISTIC-PROVIDER-SELF-TEST: ALL PASS`（含 `encounter-attack-option-is-the-fight`：20 人 vs 12 人仍判应战，因为 21 ≥ 20）；`TestResults/20261201-042606` 起跑后供给成交、同伴完成、队伍 10 人。**未验证**：下一次强制遭遇是否真的改选离开。
 ## Contract 7.839 — 强敌挡路时狩猎窗口立即交回，不再熬完 7 分钟
 
 `20261201-041126` 在 `native-visible-hostile-bandit-interrupted-settlement-move` 之后只剩每 10 秒一次的 `state` 轮询，整整几分钟没有任何 `pursue` 或战斗动作：可见土匪把路挡住，而狩猎窗口（`MaxHuntWatchWindows`，窗口约 7 分钟）还在空转。

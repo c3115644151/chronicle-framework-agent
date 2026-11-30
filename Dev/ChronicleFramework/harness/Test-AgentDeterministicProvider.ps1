@@ -70,7 +70,9 @@ function Test-ShouldAttack($obs) {
     if ($enemyMembers -le 0) { $enemyMembers = [double](Get-Arg $ctx 'encounteredPartyMembers') }
     if ($members -le 0) { return $false }
     if ($hero -lt 50 -and $enemyMembers -ge $members) { return $false }
-    return ($members + 1) -ge ($enemyMembers + 2)
+    # Recruits lose even fights: a ten-man party that charged a similar host came back with one survivor
+    # (TestResults/20261201-024033 / 042150). Demand a two-to-one edge before choosing the fight option.
+    return ($members + 1) -ge (1.5 * $enemyMembers + 2)
 }
 
 function Build-Arguments($action, $obs = $null) {
