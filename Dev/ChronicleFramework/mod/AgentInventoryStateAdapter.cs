@@ -136,6 +136,8 @@ internal static class ChronicleInventoryStateAdapter
             ChroniclePartyUpgradeAdapter.Property(json, "itemId", item?.ItemRosterElement.EquipmentElement.Item?.StringId);
             ChroniclePartyUpgradeAdapter.Property(json, "modifierId", item?.ItemRosterElement.EquipmentElement.ItemModifier?.StringId);
             ChroniclePartyUpgradeAdapter.Property(json, "inventorySide", item?.InventorySide.ToString());
+            json.Append(",\"itemValue\":").Append(item?.ItemRosterElement.EquipmentElement.Item?.Value ?? 0);
+            json.Append(",\"itemTypeValue\":").Append(item?.ItemRosterElement.EquipmentElement.Item == null ? -1 : (int)item.ItemRosterElement.EquipmentElement.Item.Type);
             json.Append('}');
         }
         json.Append("]}");
@@ -409,6 +411,9 @@ internal static class ChronicleInventoryStateAdapter
         json.Append(",\"itemCount\":").Append(item.ItemCount);
         json.Append(",\"isTransferable\":").Append(ChroniclePartyUpgradeAdapter.Bool(item.IsTransferable));
         json.Append(",\"canCharacterUseItem\":").Append(ChroniclePartyUpgradeAdapter.Bool(item.CanCharacterUseItem));
+        // Gold value is the only comparison Native offers between two pieces of gear; without it the Host
+        // cannot tell "better armour" from "the same armour with a longer name".
+        json.Append(",\"itemValue\":").Append(item.ItemRosterElement.EquipmentElement.Item?.Value ?? 0);
         json.Append('}');
     }
 

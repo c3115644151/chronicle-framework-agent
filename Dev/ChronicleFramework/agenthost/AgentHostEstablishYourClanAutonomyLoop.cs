@@ -2806,6 +2806,7 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
     private const int MaxAttributeAllocationsPerGrowth = 4;
     private const int MaxPerkSelectionsPerGrowth = 4;
     private const int MaxTroopUpgradesPerGrowth = 3;
+    private const int MaxGearEquipsPerGrowth = 2;
     private static readonly string[] GrowthAttributePreference = { "Control", "Vigor", "Endurance", "Cunning", "Social", "Intelligence" };
 
     private static async Task<JsonObject?> RunHeroGrowthIfDueAsync(IAgentHostCampaignNativeClient client, CancellationToken cancellationToken)
@@ -2905,6 +2906,55 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
             rejection ??= exception.Message;
         }
 
+        // Gear is the third way a run gets stronger, and Native exposes it only through the Inventory screen:
+        // open it, compare published item values slot by slot, commit one real swap, then leave.
+        var gearEquipped = 0;
+        try
+        {
+            using var beforeGearState = await client.ReadStateAsync(cancellationToken);
+            var gearStateRoot = JsonNode.Parse(beforeGearState.RootElement.GetRawText())?.AsObject();
+            var gearState = gearStateRoot?["state"] as JsonObject ?? gearStateRoot;
+            var inInventory = ReadString(gearState?["context"] as JsonObject, "gameState") == "InventoryState";
+            for (var pass = 0; pass < MaxGearEquipsPerGrowth; pass++)
+            {
+                if (!inInventory)
+                {
+                    if (!await TryHeroGrowthActionAsync(client, "inventoryOpen", new JsonObject(), cancellationToken, message => rejection = message)) break;
+                    inInventory = true;
+                }
+                using var gearOptions = await client.ExecuteCampaignActionAsync("heroEquipmentOptions", new JsonObject(), cancellationToken);
+                var gearData = JsonNode.Parse(gearOptions.RootElement.GetRawText())?.AsObject()?["data"] as JsonObject;
+                var candidates = (gearData?["rightItems"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
+                    .Where(item => ReadBoolean(item, "isTransferable") && ReadBoolean(item, "canCharacterUseItem") &&
+                                   ReadString(item, "inventorySide") == "PlayerInventory")
+                    .ToArray();
+                var best = (gearData?["equipmentSlots"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
+                    .Where(slot => ReadInt(slot, "itemTypeValue", -1) >= 0)
+                    .SelectMany(slot => candidates
+                        .Where(item => ReadInt(item, "itemType", -1) == ReadInt(slot, "itemTypeValue", -2) &&
+                                       ReadInt(item, "itemValue", 0) > ReadInt(slot, "itemValue", 0))
+                        .Select(item => new { Slot = slot, Item = item }))
+                    .OrderByDescending(pair => ReadInt(pair.Item, "itemValue", 0) - ReadInt(pair.Slot, "itemValue", 0))
+                    .FirstOrDefault();
+                if (best is null) break;
+                if (!await TryHeroGrowthActionAsync(client, "equipHeroItem", new JsonObject
+                    {
+                        ["itemViewModelId"] = ReadString(best.Item, "viewModelItemId"),
+                        ["equipmentIndex"] = ReadInt(best.Slot, "equipmentIndex", -1)
+                    }, cancellationToken, message => rejection = message)) break;
+                if (!await TryHeroGrowthActionAsync(client, "inventoryConfirm", new JsonObject(), cancellationToken, message => rejection = message)) break;
+                gearEquipped++;
+                actionsExecuted++;
+                inInventory = false;
+            }
+            if (inInventory)
+                await TryHeroGrowthActionAsync(client, "inventoryCancel", new JsonObject(), cancellationToken, message => rejection = message);
+        }
+        catch (AgentHostException exception)
+        {
+            rejection ??= exception.Message;
+        }
+
         if (actionsExecuted == 0) return null;
 
         using var afterDevelopment = await client.ExecuteCampaignActionAsync("characterDevelopment", new JsonObject(), cancellationToken);
@@ -2916,6 +2966,7 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
             ["attributesSpent"] = attributesSpent,
             ["perksSelected"] = perksSelected,
             ["troopsUpgraded"] = troopsUpgraded,
+            ["gearEquipped"] = gearEquipped,
             ["level"] = ReadInt(after, "level", ReadInt(before, "level", 0)),
             ["focusRemaining"] = ReadInt(after, "unspentFocusPoints", 0),
             ["attributesRemaining"] = ReadInt(after, "unspentAttributePoints", 0),

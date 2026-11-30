@@ -1,6 +1,21 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.821
+Contract version: 7.822
+
+## Contract 7.822 — 装备换新：原生价值可比、Host 会自己换
+
+第三件"变强"的事接上了，但先有事实才可能有判断——**原生装备本来没有可比的数值**：
+
+- `mod/AgentInventoryStateAdapter.cs` 的 `AppendItem` 新增 `itemValue`（`Item.Value`）；
+- `equipmentSlots` 每格新增 `itemValue` 与 `itemTypeValue`（`Item.Type` 的枚举值），这样"这一格现在值多少、什么类型"和"背包里这件值多少、什么类型"能直接比。
+
+Host 成长步骤新增装备分支：必要时 `inventoryOpen` → `heroEquipmentOptions` → 按"同 itemType 且候选 itemValue > 当前格 itemValue"取收益最大的一件 → `equipHeroItem{itemViewModelId, equipmentIndex}` → `inventoryConfirm`，最多换 2 件；结束时若还在 InventoryState 则 `inventoryCancel`。回执新增 `gearEquipped`。`ValidateCampaignAction` 同步放行 `inventoryOpen` / `heroEquipmentOptions` / `equipHeroItem` / `inventoryConfirm` / `inventoryCancel`。
+
+真机证据：
+- `TestResults/_tmp/probe-gear.ps1`（存档 saveauto2）：`equipmentSlots` 读出 `0:small_flat_heater_shield/v969/t8 1:vlandia_sword_1_t2/v1304/t2 2:western_spear_2_t2/v116/t4 6:leather_coat/v494/t15 9:hood/v521/t24 10:sumpter_horse/v110/t1 11:light_harness/v183/t25`，候选为空 → `NO-UPGRADE`（该存档没有散装可换装备，如实报空）。
+- `TestResults/20261201-014223`：父循环首圈 `hero-growth-applied … gearEquipped=0`，打开/关闭背包的路径没有打断循环，`rejection=null`。
+
+未验证：真正提交一次换装的回执（需要一件比当前更好的散装装备的存档），以及面板【成长】行新增的换装计数渲染。
 
 ## Contract 7.821 — 玩家面板第一次显示"角色变强了多少"
 

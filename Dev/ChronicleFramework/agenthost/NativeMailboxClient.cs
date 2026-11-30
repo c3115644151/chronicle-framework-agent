@@ -654,6 +654,16 @@ internal sealed class NativeMailboxClient : IAgentHostVillageToolsQuestNativeCli
                                         arguments["count"] is JsonValue focusCountNode && focusCountNode.TryGetValue<int>(out var focusCount) && focusCount >= 1:
             case "partyUpgradeOptions" when arguments.Count == 0:
                 break;
+            case "inventoryOpen" when arguments.Count == 0:
+            case "heroEquipmentOptions" when arguments.Count == 0:
+            case "inventoryConfirm" when arguments.Count == 0:
+            case "inventoryCancel" when arguments.Count == 0:
+                break;
+            case "equipHeroItem" when arguments.Count == 2 && HasText(arguments, "itemViewModelId") &&
+                                     arguments["equipmentIndex"] is JsonValue equipmentIndexNode && equipmentIndexNode.TryGetValue<int>(out var equipmentIndex) && equipmentIndex >= 0:
+                break;
+            case "equipHeroItem":
+                throw new AgentHostException("native-equip-hero-item-arguments-invalid", "equipHeroItem requires only an observed itemViewModelId and equipmentIndex.");
             case "upgradeTroop" when arguments.Count == 2 && HasText(arguments, "troopId") &&
                                      arguments["upgradeTargetIndex"] is JsonValue upgradeIndexNode && upgradeIndexNode.TryGetValue<int>(out var upgradeIndex) && upgradeIndex >= 0:
             case "spendHeroAttribute" when arguments.Count == 1 && HasText(arguments, "attributeId"):
