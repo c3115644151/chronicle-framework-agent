@@ -26,12 +26,19 @@ internal static class AgentHostBattleSimulationLoop
     private const int BanditFightAdvantageNumerator = 3;
     private const int BanditFightAdvantageDenominator = 2;
 
+    // A party of ten never found a host small enough to outnumber 3:2, so nothing was ever fought and the
+    // hero stayed at level one. Small bands are the exception worth taking at parity: a dozen men can beat
+    // eight looters even when the edge is not overwhelming.
+    private const int SmallBandFightThreshold = 8;
+
     private static bool IsWinnableBanditTarget(JsonObject target, int ownHealthy)
     {
         var enemyHealthy = ReadInt(target, "healthyMemberCount", -1);
         if (enemyHealthy < 0) return false;
-        return (long)Math.Max(ownHealthy, 0) * BanditFightAdvantageDenominator >=
-            (long)Math.Max(enemyHealthy, 1) * BanditFightAdvantageNumerator;
+        var own = Math.Max(ownHealthy, 0);
+        if ((long)own * BanditFightAdvantageDenominator >= (long)Math.Max(enemyHealthy, 1) * BanditFightAdvantageNumerator)
+            return true;
+        return enemyHealthy <= SmallBandFightThreshold && own >= enemyHealthy;
     }
     private const double MinimumHuntTravelDistance = 3d;
     private const double MinimumFarHuntDistance = 30d;

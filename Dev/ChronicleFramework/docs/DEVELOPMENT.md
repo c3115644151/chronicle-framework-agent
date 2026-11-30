@@ -1,7 +1,14 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.840
+Contract version: 7.841
 
+## Contract 7.841 — 小股土匪可以按对等兵力打
+
+3:2 与 1.5 倍门槛叠加之后出现了另一个死结：十人队找不到"少于七人"的匪帮，于是**一场不打、永远 1 级**；而不打仗就没有经验、没有战利品、没有金币（`20261201-042606` 跑到 126 决策，金币 0、renown 20）。
+
+改动：`IsWinnableBanditTarget`（Host）与 `Test-ShouldAttack`（确定性 provider）都增加一条：**对方 ≤ 8 人且我方人数不少于对方**时也视为可打。小股匪帮是早期唯一现实的经验来源。
+
+证据：Host 编译通过；`DETERMINISTIC-PROVIDER-SELF-TEST: ALL PASS`；`TestResults/20261201-043208` 起跑后供给成交、同伴完成、队伍 10 人。**未验证**：是否真的遇到小股土匪并打赢一场。
 ## Contract 7.840 — 决策层也要求 1.5 倍兵力才应战
 
 Host 的追击判据已经提到 3:2（7.837），但**遭遇菜单**里的选择是确定性 provider 自己做的：`Test-ShouldAttack` 原来只要 `members + 1 >= enemy + 2` 就选开打，于是十人队被强制遭遇时仍然应战，一次就打到只剩 1 人（`20261201-042150`）。
