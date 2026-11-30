@@ -2070,6 +2070,26 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                     // route below never matched that state, so the parent replanned the same travel into the
                     // same Bandit until the decision budget was gone. Hand the paused map to the battle
                     // subflow, which pursues the visible party before any encounter exists.
+                    // A bandit too strong to fight still blocks the road: waiting it out burns minutes of wall
+                    // clock and the next plan walks into it again, so step around it the way a player would.
+                    if (string.Equals(childFailureCode, AgentHostNativeMapMovementMonitor.FailureCode, StringComparison.Ordinal) &&
+                        !HasPursuableVisibleHostileBandit(failedState.RootElement, abandonedBanditIds) &&
+                        banditDisengageAttempts < MaxBanditDisengageAttempts &&
+                        client is IAgentHostBattleSimulationNativeClient avoidedBanditClient)
+                    {
+                        banditDisengageAttempts++;
+                        var avoidMove = await TryDisengageFromVisibleBanditAsync(avoidedBanditClient, failedState.RootElement, elapsed.Token);
+                        ledger.Trace.Add(new JsonObject
+                        {
+                            ["stage"] = avoidMove.Moved ? "native-bandit-avoided-move" : "native-bandit-avoid-unavailable",
+                            ["objectiveId"] = objectiveId,
+                            ["attempt"] = banditDisengageAttempts,
+                            ["chosenSettlementId"] = avoidMove.ChosenSettlementId,
+                            ["partyIsMoving"] = avoidMove.PartyIsMoving
+                        });
+                        if (avoidMove.Moved) nativeActions++;
+                        continue;
+                    }
                     if (string.Equals(childFailureCode, AgentHostNativeMapMovementMonitor.FailureCode, StringComparison.Ordinal) &&
                         banditPursuitSimulationCount < MaxBanditPursuitSimulations &&
                         ledger.Decisions < maxDecisions &&
