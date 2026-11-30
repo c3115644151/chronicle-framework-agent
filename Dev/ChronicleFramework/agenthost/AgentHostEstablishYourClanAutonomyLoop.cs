@@ -1109,6 +1109,33 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                             ReadString(questTroopScreen["termination"] as JsonObject, "reason"));
                     continue;
                 }
+                // A modal opened by a previous leg (a trade confirm warning, a leave prompt) makes every
+                // objective child refuse the state, so each round would burn a decision proving the same thing
+                // (TestResults/20261130-181605 looped provisioning -> companion-native-modal every six seconds).
+                // Resolve it here, before any child runs.
+                if (current.RootElement.TryGetProperty("state", out var preflightElement) &&
+                    preflightElement.ValueKind == JsonValueKind.Object &&
+                    JsonNode.Parse(preflightElement.GetRawText())?.AsObject() is JsonObject preflightState &&
+                    ReadBoolean(preflightState["context"] as JsonObject, "inquiryOpen") &&
+                    client is IAgentHostNativeInquiryClient preflightInquiryClient)
+                {
+                    var preflightGoal = await BuildCurrentEycNativeInquiryGoalAsync(request, questDetailsClient, null, elapsed.Token);
+                    var preflightResolution = await AgentHostNativeInquiryResolution.RunAsync(
+                        client, preflightInquiryClient, provider, elapsed.Token,
+                        runId + "-inquiry-preflight-" + ledger.NextDecisionNumber.ToString(CultureInfo.InvariantCulture), preflightGoal);
+                    ledger.RecordDelegated(preflightResolution);
+                    nativeActions += ReadInt(preflightResolution, "actionsExecuted", 0);
+                    ledger.Trace.Add(new JsonObject
+                    {
+                        ["stage"] = "native-inquiry-resolution-preflight",
+                        ["objectiveId"] = "preflight",
+                        ["status"] = ReadString(preflightResolution, "status"),
+                        ["failureCode"] = ReadString(preflightResolution["termination"] as JsonObject, "reason"),
+                        ["replayedChildActions"] = false
+                    });
+                    if (ReadString(preflightResolution, "status") == "completed")
+                        continue;
+                }
                 if (provisioningAttempts < MaxProvisioningAttempts &&
                     client is IAgentHostCampaignNativeClient provisioningStateClient &&
                     client is IAgentHostTownTradeNativeClient provisioningActionClient)
@@ -1184,25 +1211,27 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                                 : ReadString(repairOptions.OfType<JsonObject>()
                                         .FirstOrDefault(option => (ReadString(option, "id") ?? string.Empty).EndsWith("leave", StringComparison.Ordinal)), "id")
                                     ?? "leave";
-                            // The market screen closes through tradeCancelChanges: inventoryDone serves only the
-                            // postbattle Loot screen, and tradeCancel refuses while the committed buy still leaves
-                            // pending changes in the draft (TestResults/20261130-180733, 181335).
-                            var repairAction = repairInventoryOpen
-                                ? new JsonObject { ["action"] = "tradeCancelChanges", ["arguments"] = new JsonObject() }
-                                : new JsonObject
-                                {
-                                    ["action"] = "menuSelect",
-                                    ["arguments"] = new JsonObject { ["menuId"] = repairMenuId, ["optionId"] = repairLeaveOption }
-                                };
-                            using var repairResponse = repairInventoryOpen
-                                ? await provisioningActionClient.ExecuteTownTradeActionAsync("tradeCancelChanges", new JsonObject(), elapsed.Token)
-                                : await provisioningActionClient.ExecuteTownTradeActionAsync("menuSelect",
+                            // Which close Native accepts depends on whether a committed buy left a pending
+                            // draft (180733/181335 vs 184019), so ask the trade profile to try the exact closes
+                            // in order instead of hardcoding one and hoping.
+                            JsonObject repairReceipt;
+                            var repairActionName = "menuSelect";
+                            if (repairInventoryOpen)
+                            {
+                                var closedBy = await AgentHostTownTradeLoop.CloseTradeInventoryAsync(provisioningActionClient, elapsed.Token);
+                                repairActionName = closedBy ?? "tradeCancelChanges";
+                                repairReceipt = new JsonObject { ["status"] = closedBy is null ? "rejected" : "completed" };
+                            }
+                            else
+                            {
+                                using var repairResponse = await provisioningActionClient.ExecuteTownTradeActionAsync("menuSelect",
                                     new JsonObject { ["menuId"] = repairMenuId, ["optionId"] = repairLeaveOption }, elapsed.Token);
-                            var repairReceipt = JsonNode.Parse(repairResponse.RootElement.GetRawText())?.AsObject() ?? new JsonObject();
+                                repairReceipt = JsonNode.Parse(repairResponse.RootElement.GetRawText())?.AsObject() ?? new JsonObject();
+                            }
                             ledger.Trace.Add(new JsonObject
                             {
                                 ["stage"] = "party-provisioning-screen-closed",
-                                ["nativeAction"] = ReadString(repairAction, "action"),
+                                ["nativeAction"] = repairActionName,
                                 ["menuId"] = repairMenuId,
                                 ["inventoryScreen"] = repairInventoryOpen,
                                 ["status"] = ReadString(repairReceipt, "status"),
@@ -2611,14 +2640,17 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
     }
 
     private static async Task<string> BuildCurrentEycNativeInquiryGoalAsync(JsonElement parentRequest,
-        IAgentHostQuestDetailsNativeClient questDetailsClient, string interruptedObjectiveId, CancellationToken cancellationToken)
+        IAgentHostQuestDetailsNativeClient questDetailsClient, string? interruptedObjectiveId, CancellationToken cancellationToken)
     {
-        using var current = await BuildCurrentBattleInterruptionRequestAsync(parentRequest, questDetailsClient, interruptedObjectiveId, cancellationToken);
+        using var current = await BuildCurrentBattleInterruptionRequestAsync(parentRequest, questDetailsClient, interruptedObjectiveId ?? "establishYourClan", cancellationToken);
         var currentObjectives = current.RootElement.TryGetProperty("parentEycObjectives", out var objectives) && objectives.ValueKind == JsonValueKind.Object
             ? JsonNode.Parse(objectives.GetRawText())?.ToJsonString() ?? "unavailable"
             : "unavailable";
         var parentGoal = ReadString(parentRequest, "goal") ?? "Complete the original StoryMode Establish Your Clan quest.";
-        return "Overall user goal: " + parentGoal + ". The interrupted EYC objective is " + interruptedObjectiveId +
+        var interruptedClause = string.IsNullOrWhiteSpace(interruptedObjectiveId)
+            ? ". No child objective is in flight"
+            : ". The interrupted EYC objective is " + interruptedObjectiveId;
+        return "Overall user goal: " + parentGoal + interruptedClause +
             ". Fresh original EYC Journal objectives: " + currentObjectives +
             ". Resolve the currently visible Native Inquiry according to these live objectives, the current Native party/inventory state, and the exact visible consequences. Do not use a fixed answer; choose only a currently visible enabled response.";
     }

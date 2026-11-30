@@ -1,6 +1,16 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.807
+Contract version: 7.808
+
+## Contract 7.808 — 模态在子流程之前解决，关屏不再靠猜
+
+`TestResults/20261130-181605` 暴露一个循环：供应子流程做完后地图上仍有原生模态（`inquiryOpen`），每个子流程一开局就拒绝当前状态（`companion-native-modal`），父循环于是每六秒重复“供应 → 同伴被打断”，61 个决策全花在同一件事上。
+
+改动一（`agenthost/AgentHostEstablishYourClanAutonomyLoop.cs`）：父循环**每一圈开头**先判 `context.inquiryOpen`，命中就用 `AgentHostNativeInquiryResolution` 解决并记 `native-inquiry-resolution-preflight`，成功即 `continue`。原来的询问处理只挂在“子流程失败之后”，属于事后补救；模态是全局的，必须在分派之前清掉。`BuildCurrentEycNativeInquiryGoalAsync` 的 objective 参数改为可空，preflight 时如实写“没有子目标在跑”。
+
+改动二（`agenthost/AgentHostTownTradeLoop.cs` + 父级收尾）：关掉集市界面没有单一正确答案——`184019` 里 `tradeCancelChanges` 答“没有待丢弃的改动”，`181335` 里 `tradeCancel` 答“有待丢弃的改动，先 discard”。新增 `CloseTradeInventoryAsync` 按 `tradeCancelChanges → tradeCancel → inventoryDone` 顺序逐个试，返回**真正完成**的那个动作名，父级与交易切片都用它，trace 记 `nativeAction` 与 `status`，不再硬写一个名字然后期待它对。
+
+真机（`TestResults/20261130-184019` 与 `184832`）：供应完成 → `companions completed native-companion-journal-target-met` → 循环继续推进（队伍 14 人、金币 150），不再退化成六秒死循环。仍未解决的是 `renown failed no-safe-action` 与第二轮供应的 `town-trade-model-action-invalid`。
 
 ## Contract 7.807 — 买粮买满仓，且接受 Native 的异步成交
 

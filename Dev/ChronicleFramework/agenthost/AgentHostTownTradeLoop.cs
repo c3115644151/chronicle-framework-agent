@@ -426,11 +426,10 @@ internal static class AgentHostTownTradeLoop
                     // back from inside it (TestResults/20261130-171132/173724/174254 all saw gold 1000 and food
                     // 2 while the buy had already committed). Close the screen and hand the settlement proof to
                     // the caller, which owns the Journal/larder observation after the subflow.
-                    // The market screen is not the postbattle Loot inventory, so inventoryDone rejects it, and
-                    // the accepted confirm leaves the draft marked as pending changes, so tradeCancel rejects it
-                    // too (TestResults/20261130-181335). The buy has already committed; discarding the leftover
-                    // draft is what closes the screen.
-                    using (await actionClient.ExecuteTownTradeActionAsync("tradeCancelChanges", new JsonObject(), elapsed.Token)) { }
+                    // Which close Native accepts depends on whether the committed buy left a pending draft:
+                    // 181335 needed tradeCancelChanges, 184019 rejected it with "no pending changes to discard”.
+                    // Try the exact closes in order and keep the one Native completed.
+                    var closedBy = await CloseTradeInventoryAsync(actionClient, elapsed.Token);
                     var draftData = previousReceipt?["data"] as JsonObject;
                     var acceptedAmount = ReadInt(draftData, "amount", 0);
                     if (acceptedAmount < 1) acceptedAmount = ReadInt(previousReceipt, "amount", 0);
@@ -452,7 +451,7 @@ internal static class AgentHostTownTradeLoop
                         ["amount"] = acceptedAmount,
                         ["nativeAction"] = "tradeConfirm",
                         ["nativeActionStatus"] = "accepted",
-                        ["inventoryScreenClosed"] = true,
+                        ["inventoryScreenClosed"] = closedBy,
                         ["claimedGoldInverse"] = false
                     });
                 }
@@ -1012,6 +1011,20 @@ internal static class AgentHostTownTradeLoop
         }
         rejection = "The action is not supported by the bounded town-trade buy profile.";
         return false;
+    }
+
+    // The market screen is not the postbattle Loot inventory, so inventoryDone rejects it; tradeCancel
+    // refuses while a committed buy leaves pending changes and tradeCancelChanges refuses when it does not.
+    // Closing therefore means trying the exact Native closes in order, never guessing one.
+    internal static async Task<string?> CloseTradeInventoryAsync(IAgentHostTownTradeNativeClient client, CancellationToken cancellationToken)
+    {
+        foreach (var closeAction in new[] { "tradeCancelChanges", "tradeCancel", "inventoryDone" })
+        {
+            using var response = await client.ExecuteTownTradeActionAsync(closeAction, new JsonObject(), cancellationToken);
+            if (ReadString(ParseObject(response.RootElement), "status") == "completed")
+                return closeAction;
+        }
+        return null;
     }
 
     private static bool VerifyBuyConfirmReceipt(JsonObject? tradeDraftReceipt, JsonObject commitData)
