@@ -12,6 +12,14 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
     // three and a half hours inside one decision while the child reported no Native action at all.
     private static readonly TimeSpan MaxVisibleBanditPursuitWallClock = TimeSpan.FromMinutes(4);
     internal static readonly HashSet<string> InitiallyIntegratedObjectives = new(StringComparer.Ordinal) { "gold", "partySize", "renown", "companions" };
+    // Food is measured in days of rations. Below three days the party starts shedding members, and a
+    // party that starves cannot win the fights Renown needs; 60 Gold buys a market stack, 20 units.
+    // Five days of rations is where a growing party starts to look thin; the opening fixture itself
+    // starts near one day, so provisioning has to run before the first hiring spree, not after it.
+    internal const double MinimumPartyFoodDays = 5d;
+    internal const int MinimumGoldForProvisions = 60;
+    internal const int MaxProvisioningPurchaseUnits = 20;
+    internal const int MaxProvisioningAttempts = 6;
 
     internal delegate Task<JsonObject> ObjectiveExecutor(
         string objectiveId,
@@ -1069,6 +1077,7 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
             // ceiling that can stop a healthy long campaign before its budget ends.
             var safeSettlementRefreshAttempts = 0;
             var encounterClearedReplans = 0;
+            var provisioningAttempts = 0;
         for (var cycle = 0; cycle < maxDecisions && ledger.Decisions < maxDecisions; cycle++)
             {
                 elapsed.Token.ThrowIfCancellationRequested();
@@ -1099,6 +1108,73 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                             ReadString(questTroopScreen, "failure") ?? "The original Issue PartyScreen assignment did not reach a verified Native close state.",
                             ReadString(questTroopScreen["termination"] as JsonObject, "reason"));
                     continue;
+                }
+                if (provisioningAttempts < MaxProvisioningAttempts &&
+                    client is IAgentHostCampaignNativeClient provisioningStateClient &&
+                    client is IAgentHostTownTradeNativeClient provisioningActionClient)
+                {
+                    var provisioningState = current.RootElement.TryGetProperty("state", out var provisioningStateElement) &&
+                                            provisioningStateElement.ValueKind == JsonValueKind.Object
+                        ? JsonNode.Parse(provisioningStateElement.GetRawText())?.AsObject() ?? new JsonObject()
+                        : new JsonObject();
+                    var provisioningContext = provisioningState["context"] as JsonObject;
+                    var provisioningFood = ReadDouble(provisioningState["party"] as JsonObject, "food");
+                    var provisioningGold = ReadDouble(provisioningState["economy"] as JsonObject, "gold");
+                    // Food is the quiet failure behind the lost fights: a party that runs dry deserts itself
+                    // before any bandit arrives. The verified town-trade slice already knows how to walk to a
+                    // market and buy a quoted Goods stack; provisioning reuses it instead of a second buy path.
+                    var provisioningReachable = ReadString(provisioningContext, "gameState") == "MapState" &&
+                        !ReadBoolean(provisioningContext, "encounterActive") &&
+                        !ReadBoolean(provisioningContext, "inquiryOpen") &&
+                        !ReadBoolean(provisioningContext, "escapeMenuOpen") &&
+                        !IsPlayerCaptive(current.RootElement);
+                    if (double.IsFinite(provisioningFood) && provisioningFood < MinimumPartyFoodDays &&
+                        double.IsFinite(provisioningGold) && provisioningGold >= MinimumGoldForProvisions && provisioningReachable)
+                    {
+                        provisioningAttempts++;
+                        var provisioningTrace = new JsonObject
+                        {
+                            ["stage"] = "party-provisioning-attempt",
+                            ["attempt"] = provisioningAttempts,
+                            ["foodBefore"] = JsonValue.Create(provisioningFood),
+                            ["goldBefore"] = JsonValue.Create(provisioningGold)
+                        };
+                        ledger.Trace.Add(provisioningTrace);
+                        var provisioningRequest = JsonNode.Parse(request.GetRawText())?.AsObject()
+                            ?? throw new AgentHostException("establish-clan-provisioning-request-invalid", "The current EYC run request could not be copied into the provisioning slice.");
+                        provisioningRequest["maxPurchaseUnits"] = MaxProvisioningPurchaseUnits;
+                        using var provisioningDocument = JsonDocument.Parse(provisioningRequest.ToJsonString());
+                        var provisions = await AgentHostTownTradeLoop.RunAsync(
+                            provisioningDocument.RootElement, provisioningStateClient, provisioningActionClient, provider, ledger, elapsed.Token);
+                        AgentHostHarnessProgressTrace.RecordObjectiveSubflowResult("partyProvisioning", provisions);
+                        ledger.AdoptDelegated(provisions);
+                        nativeActions += ReadInt(provisions, "actionsExecuted", 0);
+                        objectiveRuns.Add(new JsonObject
+                        {
+                            ["objectiveId"] = "partyProvisioning",
+                            ["status"] = ReadString(provisions, "status"),
+                            ["termination"] = provisions["termination"]?.DeepClone(),
+                            ["actionsExecuted"] = ReadInt(provisions, "actionsExecuted", 0)
+                        });
+                        using var afterProvisions = await client.ReadStateAsync(elapsed.Token);
+                        var afterProvisionsState = afterProvisions.RootElement.TryGetProperty("state", out var afterProvisionsElement) &&
+                                                   afterProvisionsElement.ValueKind == JsonValueKind.Object
+                            ? JsonNode.Parse(afterProvisionsElement.GetRawText())?.AsObject()
+                            : null;
+                        var afterFood = ReadDouble(afterProvisionsState?["party"] as JsonObject, "food");
+                        ledger.Trace.Add(new JsonObject
+                        {
+                            ["stage"] = double.IsFinite(afterFood) && afterFood > provisioningFood ? "party-provisioning-food-increased" : "party-provisioning-no-food-progress",
+                            ["attempt"] = provisioningAttempts,
+                            ["foodBefore"] = JsonValue.Create(provisioningFood),
+                            ["foodAfter"] = double.IsFinite(afterFood) ? JsonValue.Create(afterFood) : null,
+                            ["goldBefore"] = JsonValue.Create(provisioningGold),
+                            ["provisioningStatus"] = ReadString(provisions, "status"),
+                            ["provisioningTermination"] = provisions["termination"]?.DeepClone(),
+                            ["replayedActions"] = false
+                        });
+                        continue;
+                    }
                 }
                 if (AgentHostMapIncidentLoop.IsActive(current.RootElement))
                 {

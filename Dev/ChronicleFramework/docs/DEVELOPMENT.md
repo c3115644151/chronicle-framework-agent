@@ -1,6 +1,20 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.803
+Contract version: 7.804
+
+## Contract 7.804 — 供给：队伍在集市买粮，而不是饿到掉人
+
+7.803 的储备线只挡住了“把最后一枚金币花在募兵”，没给队伍吃饭的手段：`TestResults/20261130-150533` 里食物 0.75、队伍从 20 掉到 1，之后每场都输。这一轮补上真正的补给动作。
+
+改动（`agenthost/AgentHostEstablishYourClanAutonomyLoop.cs`）：EYC 主循环每个周期开头判断 `party.food < 5`、`economy.gold >= 60`、且当前是干净的地图（`MapState`、无遭遇/询问/Esc/被俘）时，构造一个 `maxPurchaseUnits = 20` 的请求，委派**已经验证过的** `AgentHostTownTradeLoop` 去买一份当前报价的 OtherInventory Goods 并核对金币逆差，记 `partyProvisioning` 子流程与 `party-provisioning-attempt` / `party-provisioning-food-increased`（或 `-no-food-progress`）trace；上限 `MaxProvisioningAttempts = 6`。
+
+两处设计判断：
+- **复用城镇交易切片，不新写买粮路径**：那条切片已经负责“走到安全城镇 → 打开市场 → 报价 → 买入 → 核对金币与物品逆差”，再写一条只买食物的通路就是第二份同类逻辑；
+- **阈值取 5 天而不是 3 天**：夹具开局本身只有约 1 天口粮，等到 3 天才买等于等队伍先掉人；5 天让补给发生在掉人之前。
+
+真机（`TestResults/20261130-161345`，确定性 provider）：`partyProvisioning completed one-native-buy-otherinventory-goods-and-gold-inverse-verified`，6 个原生动作 / 13 决策——补给链在真实 EYC 回合里跑通，而不再只是“储备线防崩盘”。
+
+未解决：金币来源仍是卖战利品（一次几十到一两百），补给一次就要几十；声望 20/50 仍需要约十余场胜利。四目标一局跑通还差这条经济循环跑得更久。
 
 ## Contract 7.803 — 先吃饭再招人：招募腿的补给储备，以及不再把“被土匪打断”当成整轮失败
 
