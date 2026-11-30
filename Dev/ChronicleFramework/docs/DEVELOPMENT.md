@@ -1,7 +1,14 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.834
+Contract version: 7.835
 
+## Contract 7.835 — 兵力持平就开打，别等到永远够不着
+
+7.832 把追击条件提到 4:3 之后，出现了反向死锁：十人队遇不到"少于七人"的匪帮（游荡土匪普遍接近二十人），于是**一场也不打、永远 level 1**；而升级只能靠打仗。`20261201-034529` 跑到 93 决策仍 renown 20、growth 只有开局那一次分点。
+
+修法：常量 `BanditFightAdvantageNumerator/Denominator` 由 4/3 改为 1/1——判据变成"我方健康人数 ≥ 对方"：兵力持平可以打，被压制一律不打。
+
+证据：Host 编译通过；`TestResults/20261201-034944` 起跑后供给成交（金币 1000→690、食物 13.95 天）、同伴子流程照常推进。**未验证**：是否真的打到一场（本轮跑动在同伴被打断后进入可见敌人等待，没有发生战斗）。
 ## Contract 7.834 — 同一个同伴走不到就换人，不再一秒一次地空走
 
 `20261201-033840` 出现新式空转：连续 125 个决策全是 `missionNavigateToAgent{AgentIndex:1, DurationSeconds:8}`，每秒一条，任务子流程一个都没完成。原有的"无进展"守卫只在观察里带距离时才生效——那次观察没有可用距离，`EvaluateNavigationNoProgress` 恒返回 0，于是永远重试。

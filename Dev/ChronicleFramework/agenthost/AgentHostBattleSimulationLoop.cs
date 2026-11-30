@@ -17,8 +17,11 @@ internal static class AgentHostBattleSimulationLoop
     private const int MaxHuntTravelLegs = 24;
     // A ratio of two let a ten-man party charge twenty looters and get wiped, which cost nine recruits and the
     // whole purse (TestResults/20261201-032432). Only fight when the party clearly outnumbers the target.
-    private const int BanditFightAdvantageNumerator = 4;
-    private const int BanditFightAdvantageDenominator = 3;
+    // Requiring a 4:3 edge left a ten-man party with nobody it was allowed to attack (every roaming bandit
+    // host is near twenty), so the hero never fought and never levelled. Parity is the honest bar: never
+    // charge when outnumbered, but do not refuse an even fight either.
+    private const int BanditFightAdvantageNumerator = 1;
+    private const int BanditFightAdvantageDenominator = 1;
 
     private static bool IsWinnableBanditTarget(JsonObject target, int ownHealthy)
     {
