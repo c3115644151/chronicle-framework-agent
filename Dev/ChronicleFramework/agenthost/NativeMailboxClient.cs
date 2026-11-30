@@ -12,7 +12,7 @@ internal sealed class NativeMailboxClient : IAgentHostVillageToolsQuestNativeCli
     IAgentHostRecruitmentNativeClient, IAgentHostSupplyNativeClient, IAgentHostCompanionHiringNativeClient, IAgentHostStoryModeBootstrapNativeClient,
     IAgentHostNativeInquiryClient, IAgentHostStoryModeBannerEditorNativeClient, IAgentHostEstablishClanTrainingIssueNativeClient,
     IAgentHostQuestTroopScreenNativeClient, IAgentHostCampaignCheckpointNativeClient, IAgentHostTownTradeNativeClient,
-    IAgentHostTournamentNativeClient
+    IAgentHostTournamentNativeClient, IAgentHostArenaEntryNativeClient
 {
     private static readonly HashSet<string> SupplySliceActions = new(StringComparer.Ordinal)
     {
