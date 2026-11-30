@@ -41,6 +41,16 @@ function Choose-ArgValue($action, [string]$name) {
         $safe = @($values | Where-Object { [string]$_ -match '(?i)leave|exit|back|done|finish|decline|reject|refuse|end|离开|结束|拒绝' })
         if ($safe.Count -gt 0) { return $safe[0] }
     }
+    # Trade amounts are listed as [1, cap]; taking 1 turned every provisioning trip into a single
+    # unit of food bought for a full day of travel (20261130-164701: gold drained 61 -> 0 while the
+    # party starved down to 0.85 food). The cap is already bounded by stock, gold and the caller's
+    # maxPurchaseUnits, so the largest listed value is the honest one.
+    if ($name -match '^(Amount|amount)$') {
+        # ConvertTo-Json renders a double as 20.0, which the Host's integer Amount contract rejects as
+        # town-trade-model-action-invalid; cast back to an integer before it leaves the provider.
+        $numbers = @($values | ForEach-Object { [double]$_ })
+        return [int]($numbers | Measure-Object -Maximum | Select-Object -ExpandProperty Maximum)
+    }
     return $values[0]
 }
 # A lone, wounded hero loses every 1v3 bandit fight and ends up captured, which resets the whole loop.
@@ -313,6 +323,9 @@ if ($SelfTest) {
     }
     T 'sole-native-read-beats-observe' '{"allowedActions":[{"action":"mapPartyTargets","arguments":[],"argumentValues":{}}],"allowedControls":["observeAgain"],"observation":{"state":{}}}' {
         param($d) $d.action -ceq 'mapPartyTargets'
+    }
+    T 'trade-amount-takes-the-largest-listed-cap' '{"allowedActions":[{"action":"trade","arguments":["Direction","ItemViewModelId","InventorySide","Amount"],"argumentValues":{"Direction":["buy"],"ItemViewModelId":["grain"],"InventorySide":["OtherInventory"],"Amount":[1,17]}}],"allowedControls":[],"observation":{"state":{"economy":{"gold":500}}}}' {
+        param($d) $d.action -ceq 'trade' -and [int]$d.arguments.Amount -eq 17
     }
     T 'passive-observe-survives-without-a-read' '{"allowedActions":[{"action":"menuSelect","arguments":[],"argumentValues":{}}],"allowedControls":["observeAgain"],"observation":{"state":{}}}' {
         param($d) $d.control -ceq 'observeAgain'

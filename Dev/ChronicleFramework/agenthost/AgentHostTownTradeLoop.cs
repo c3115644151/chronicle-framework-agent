@@ -463,6 +463,16 @@ internal static class AgentHostTownTradeLoop
                 if (action == "tradeConfirm")
                 {
                     var data = receipt["data"] as JsonObject ?? new JsonObject();
+                    if (ReadString(receipt, "status") == "accepted")
+                    {
+                        // A full-load buy settles across a Native frame: the confirm answers accepted first and
+                        // fills the postcondition fields later (TestResults/20261130-171132 bought food 2 -> 21.95
+                        // and was still reported unsupported). Verify the settlement from the Campaign state
+                        // instead of inventing counts the accepted receipt never carried.
+                        data = await WaitForAcceptedTradeSettlementAsync(stateClient, state, previousReceipt, elapsed.Token)
+                            ?? throw new AgentHostException("town-trade-confirm-settlement-unverified",
+                                "Native accepted the Trade confirm but the Campaign state never showed the quoted Gold inverse, so the buy could not be verified.");
+                    }
                     if (!VerifyBuyConfirmReceipt(previousReceipt, data))
                         throw new AgentHostException("town-trade-native-commit-unverified", "Native Trade did not confirm one buy with exact Gold inverse, OtherInventory and market count changes and unchanged Campaign time.");
                     buyReceipt = data.DeepClone() as JsonObject;
@@ -987,7 +997,71 @@ internal static class AgentHostTownTradeLoop
         var verifiedCommit = commitData.DeepClone().AsObject();
         verifiedCommit["itemViewModelId"] = expectedItemId;
         verifiedCommit["inventorySide"] = expectedSide;
+        if (ReadBoolean(commitData, "settledFromState") == true && ReadInt(commitData, "amount", 0) == expectedAmount)
+            return VerifySettledBuyFromState(verifiedCommit);
         return VerifyBuyReceipt(verifiedCommit, expectedAmount);
+    }
+
+    // The accepted confirm never carries the postcondition counters, so the settlement is read back from
+    // the Campaign state: the quoted Gold inverse must appear within a short bounded window while the day
+    // and the time-control mode stay put.
+    private static async Task<JsonObject?> WaitForAcceptedTradeSettlementAsync(
+        IAgentHostCampaignNativeClient stateClient, JsonObject preConfirmState, JsonObject? tradeDraftReceipt,
+        CancellationToken cancellationToken)
+    {
+        var draftData = tradeDraftReceipt?["data"] as JsonObject;
+        var expectedAmount = ReadInt(draftData, "amount", 0);
+        if (expectedAmount < 1) expectedAmount = ReadInt(tradeDraftReceipt, "amount", 0);
+        var quotedGold = Math.Abs(ReadInt(draftData, "nativeTransactionAmount", 0));
+        if (quotedGold < 1) quotedGold = Math.Abs(ReadInt(tradeDraftReceipt, "nativeTransactionAmount", 0));
+        var goldBefore = ReadInt(preConfirmState["economy"] as JsonObject, "gold", -1);
+        var dayBefore = ReadDouble(preConfirmState, "campaignDay", double.NaN);
+        var timeModeBefore = ReadString(preConfirmState["context"] as JsonObject, "timeControlMode");
+        if (expectedAmount < 1 || quotedGold < 1 || goldBefore < 0) return null;
+        for (var poll = 0; poll < 10; poll++)
+        {
+            using var fresh = await stateClient.ReadStateAsync(cancellationToken);
+            var settledState = JsonNode.Parse(fresh.RootElement.GetRawText())?.AsObject();
+            if (settledState is null) continue;
+            var goldAfter = ReadInt(settledState["economy"] as JsonObject, "gold", -2);
+            if (goldAfter < 0 || goldBefore - goldAfter != quotedGold) continue;
+            var dayAfter = ReadDouble(settledState, "campaignDay", double.NaN);
+            var timeModeAfter = ReadString(settledState["context"] as JsonObject, "timeControlMode");
+            if (!double.IsFinite(dayAfter) || Math.Abs(dayAfter - dayBefore) > 0.000001 ||
+                !string.Equals(timeModeBefore, timeModeAfter, StringComparison.Ordinal))
+                return null;
+            return new JsonObject
+            {
+                ["amount"] = expectedAmount,
+                ["direction"] = "buy",
+                ["inventorySide"] = "OtherInventory",
+                ["itemViewModelId"] = ReadString(draftData, "itemViewModelId") ?? ReadString(tradeDraftReceipt, "itemViewModelId"),
+                ["postconditionPassed"] = true,
+                ["settledFromState"] = true,
+                ["playerGoldBefore"] = goldBefore,
+                ["playerGoldAfter"] = goldAfter,
+                ["nativeTransactionAmount"] = quotedGold,
+                ["campaignDayBefore"] = dayBefore,
+                ["campaignDayAfter"] = dayAfter,
+                ["timeControlModeBefore"] = timeModeBefore,
+                ["timeControlModeAfter"] = timeModeAfter
+            };
+        }
+        return null;
+    }
+
+    private static bool VerifySettledBuyFromState(JsonObject data)
+    {
+        var amount = ReadInt(data, "amount", 0);
+        var goldBefore = ReadInt(data, "playerGoldBefore", -1);
+        var goldAfter = ReadInt(data, "playerGoldAfter", -2);
+        var dayBefore = ReadDouble(data, "campaignDayBefore", double.NaN);
+        var dayAfter = ReadDouble(data, "campaignDayAfter", double.NaN);
+        return amount >= 1 && goldBefore >= 0 && goldAfter >= 0 && goldAfter < goldBefore &&
+            goldBefore - goldAfter == Math.Abs(ReadInt(data, "nativeTransactionAmount", 0)) &&
+            ReadString(data, "inventorySide") == "OtherInventory" &&
+            ReadString(data, "timeControlModeBefore") == ReadString(data, "timeControlModeAfter") &&
+            double.IsFinite(dayBefore) && double.IsFinite(dayAfter) && Math.Abs(dayBefore - dayAfter) <= 0.000001;
     }
 
     private static bool VerifyBuyReceipt(JsonObject data, int expectedAmount)

@@ -1,6 +1,18 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.806
+Contract version: 7.807
+
+## Contract 7.807 — 买粮买满仓，且接受 Native 的异步成交
+
+7.804 把集市买粮接进 EYC 之后，食物却一直没涨：`TestResults/20261130-164701` 里金币从 61 掉到 0、食物掉到 0.85，队伍从 14 掉到饿死边缘。原因是**一次行程只买一份货**——交易切片把 `Amount` 候选列成 `[1, cap]`，而确定性 provider 取第一个值，于是“走一整天路去集市买 1 份粮”。
+
+改动一（`harness/Test-AgentDeterministicProvider.ps1`）：`Amount`/`amount` 参数改为取**列出的最大值**（cap 已由库存、金币与 `maxPurchaseUnits` 三重限定），并新增自测 `trade-amount-takes-the-largest-listed-cap`。第一版写成 `Measure-Object -Maximum` 直接返回会是 `double`，`ConvertTo-Json` 输出 `20.0`，Host 的整数 Amount 契约把它判成 `town-trade-model-action-invalid`（`TestResults/20261130-170833`），所以返回值必须 `[int]` 收口。
+
+改动二（`agenthost/AgentHostTownTradeLoop.cs`）：买满一仓时 `tradeConfirm` 返回的是 `accepted` 而不是 `completed`——Native 跨帧结算，先答“已接受”，回填后置条件稍后。旧代码把 `accepted` 直接判成 `town-trade-confirm-accepted-unsupported`，可实际货已经进背包（`TestResults/20261130-171132` 的 `party-provisioning-food-increased` 记着 food 2 → 21.95）。现在 `accepted` 走 `WaitForAcceptedTradeSettlementAsync`：有界 10 次读 Campaign state，等金币逆差**精确等于**报价里的 `nativeTransactionAmount`、且战役日与时间控制模式不变，才合成 `settledFromState` 的成交凭据；`VerifySettledBuyFromState` 只认它真正能证明的东西（金币逆差、日不动、钟不动），不再伪造 `playerCount`/`marketCount`。拿不到逆差就以 `town-trade-confirm-settlement-unverified` 结束，不猜。
+
+改动三（`agenthost/AgentHostEstablishClanRecruitmentLoop.cs`）：7.803 的补给储备原本无条件生效，把三条既有招募自测打成盲区——`--provider-self-test` 在 7.803 之后一直红着（`establish-clan-recruitment-loop-self-test-failed`：夹具金币 25/100 低于 120 → 招募目录为空 → `recruitCatalog[0]` 越界），而 CI 的构建作业没跑这条自测，所以没人发现。现在储备只在**队伍真的缺粮**时持有：主循环判据加 `party.food < ProvisionsReserveFoodDays(5)`，目录与 `BuildRecruitmentOffersObservation` 的“可负担”统一按 objective 上的 `provisionsReserveGold` 计算；粮食充足时金币可以全部用来募兵。另补 `establish-clan-recruitment-reserve-held-gold-is-not-spendable` 断言“金 ≤ 储备时目录为空”，以及 `trade-amount-takes-the-largest-listed-cap`。
+
+验证：`dotnet agenthost/bin/Release/net8.0/ChronicleAgentHost.dll --provider-self-test` → `"passed":true`、EXIT=0。
 
 ## Contract 7.806 — 同伴腿不再把 400 个决策耗在同一扇关着的门上
 

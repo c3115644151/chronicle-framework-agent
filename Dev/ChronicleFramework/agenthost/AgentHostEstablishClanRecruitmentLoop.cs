@@ -12,6 +12,9 @@ internal static class AgentHostEstablishClanRecruitmentLoop
     // Grain still has to be affordable after a hiring spree; this reserve is what keeps the party from
     // starving itself into desertion and then losing the next fight for free (contract 7.803).
     internal const int MinimumGoldReserveForProvisions = 120;
+    // The reserve is held only while the party is this short on food; a full larder means the gold is
+    // free to hire with.
+    private const double ProvisionsReserveFoodDays = 5d;
     private const int SettlementTargetPageSize = 12;
     private const string QuestId = "rebuild_player_clan_storymode_quest";
     private const string RecruitmentMenuOptionId = "recruit_volunteers";
@@ -366,6 +369,13 @@ internal static class AgentHostEstablishClanRecruitmentLoop
             }
         };
         var safeBulkObjective = new JsonObject { ["partySize"] = new JsonObject { ["current"] = 1, ["target"] = 5 } };
+        var reserveHeldOffers = (JsonObject)safeBulkOffers.DeepClone();
+        reserveHeldOffers["data"]!["gold"] = MinimumGoldReserveForProvisions - 1;
+        var reserveHeldObjective = (JsonObject)safeBulkObjective.DeepClone();
+        reserveHeldObjective["provisionsReserveGold"] = MinimumGoldReserveForProvisions;
+        if (BuildRecruitmentActionCatalog(reserveHeldOffers, reserveHeldObjective).Count != 0)
+            throw new AgentHostException("establish-clan-recruitment-reserve-held-gold-is-not-spendable",
+                "Gold at or below MinimumGoldReserveForProvisions must not be offered for recruiting; it is kept for provisions.");
         var safeBulkCatalog = BuildRecruitmentActionCatalog(safeBulkOffers, safeBulkObjective);
         var safeBulkAction = safeBulkCatalog.OfType<JsonObject>().FirstOrDefault(item => ReadString(item, "action") == "recruitAll");
         var safeBulkValues = safeBulkAction?["argumentValues"] as JsonObject;
@@ -893,10 +903,15 @@ internal static class AgentHostEstablishClanRecruitmentLoop
 
                 var journal = await ReadJournalAsync(questDetailsClient, elapsed.Token);
                 var objective = AgentHostEstablishYourClanGoalLoop.BuildObjectiveSnapshot(journal);
+                if (ReadNumber(state["party"] as JsonObject, "food") is double currentFood && currentFood < ProvisionsReserveFoodDays)
+                    objective["provisionsReserveGold"] = MinimumGoldReserveForProvisions;
                 if (ReadBoolean(objective["partySize"] as JsonObject, "met"))
                     return BuildResult("completed", "native-party-size-journal-target-met", "The original Journal reports the dynamic PartySize objective as met.", null, state, currentRecruitOffers, journal, objective);
+                // Stop recruiting short of the reserve only while the party is actually short on food;
+                // a party that has eaten its fill may put every coin into volunteers.
                 if (ReadBoolean(objective["partySize"] as JsonObject, "met") == false &&
-                    (ReadNumber(state["economy"] as JsonObject, "gold") ?? 0) <= MinimumGoldReserveForProvisions)
+                    (ReadNumber(state["economy"] as JsonObject, "gold") ?? 0) <= MinimumGoldReserveForProvisions &&
+                    ReadNumber(state["party"] as JsonObject, "food") is double reserveFood && reserveFood < ProvisionsReserveFoodDays)
                 {
                     // Hiring past the provisions reserve is a self-inflicted defeat: stop this leg and let
                     // the parent replan toward Gold so the party can eat before it grows again.
@@ -1674,8 +1689,11 @@ internal static class AgentHostEstablishClanRecruitmentLoop
             .ToArray() ?? Array.Empty<JsonObject>();
         // Spending the last coin on recruits starves the party: TestResults/20261130-150533 ran the
         // fixture to Gold 0 with food 0.75, lost its troops to desertion and then lost every fight.
-        // Keep a provisions reserve, so the commander can still buy grain after hiring.
-        var spendableGold = Math.Max(0, gold - MinimumGoldReserveForProvisions);
+        // The reserve is only held while provisions are actually short; the caller states that by
+        // publishing provisionsReserveGold on the objective, so routes that are not provisioning still
+        // spend their gold freely.
+        var provisionsReserveGold = ReadNumber(objective, "provisionsReserveGold") ?? 0;
+        var spendableGold = Math.Max(0, gold - Math.Max(0, provisionsReserveGold));
         var offers = allEligibleOffers
             .Where(offer => (ReadNumber(offer, "cost") ?? double.MaxValue) <= spendableGold)
             .ToArray();
@@ -2056,7 +2074,7 @@ internal static class AgentHostEstablishClanRecruitmentLoop
                 ["totalSafeTargetCount"] = totalSafeTargetCount >= 0 ? totalSafeTargetCount : safeTargets.Count,
                 ["moreAvailable"] = moreSafeTargetsAvailable
             },
-            ["currentRecruitmentOffers"] = BuildRecruitmentOffersObservation(offers),
+            ["currentRecruitmentOffers"] = BuildRecruitmentOffersObservation(offers, ReadNumber(objective, "provisionsReserveGold") ?? 0),
             ["currentPrisonerRecruitmentOptions"] = BuildPrisonerRecruitmentOptionsObservation(prisonerOptions),
             ["decisionFeedback"] = feedback?.DeepClone(),
             ["state"] = state.DeepClone()
@@ -2210,14 +2228,18 @@ internal static class AgentHostEstablishClanRecruitmentLoop
         };
     }
 
-    private static JsonObject? BuildRecruitmentOffersObservation(JsonObject? receipt)
+    private static JsonObject? BuildRecruitmentOffersObservation(JsonObject? receipt, double provisionsReserveGold = 0)
     {
         var data = receipt?["data"] as JsonObject;
         if (data is null) return null;
         var offers = data["offers"] as JsonArray;
         var gold = ReadNumber(data, "gold") ?? 0;
+        // "Affordable" must mean the same thing here as in BuildRecruitmentActionCatalog, otherwise the
+        // observation advertises volunteers the catalog refuses to list because their cost would eat the
+        // provisions reserve the caller asked this leg to keep.
+        var spendableGold = Math.Max(0, gold - provisionsReserveGold);
         var available = offers?.OfType<JsonObject>().Where(offer => ReadBoolean(offer, "available")).ToArray() ?? Array.Empty<JsonObject>();
-        var affordable = available.Where(offer => (ReadNumber(offer, "cost") ?? double.MaxValue) <= gold).ToArray();
+        var affordable = available.Where(offer => (ReadNumber(offer, "cost") ?? double.MaxValue) <= spendableGold).ToArray();
         var lowest = affordable.Select(offer => ReadNumber(offer, "cost")).Where(cost => cost.HasValue).Select(cost => cost!.Value).DefaultIfEmpty(double.NaN).Min();
         return new JsonObject
         {
