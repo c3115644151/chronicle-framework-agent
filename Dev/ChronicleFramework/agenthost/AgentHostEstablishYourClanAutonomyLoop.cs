@@ -1157,6 +1157,7 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                         ["focusSpent"] = ReadInt(growthReceipt, "focusSpent", 0),
                         ["attributesSpent"] = ReadInt(growthReceipt, "attributesSpent", 0),
                         ["perksSelected"] = ReadInt(growthReceipt, "perksSelected", 0),
+                        ["troopsUpgraded"] = ReadInt(growthReceipt, "troopsUpgraded", 0),
                         ["level"] = ReadInt(growthReceipt, "level", 0),
                         ["rejection"] = ReadString(growthReceipt, "rejection")
                     });
@@ -2803,6 +2804,7 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
     private const int MaxFocusAllocationsPerGrowth = 8;
     private const int MaxAttributeAllocationsPerGrowth = 4;
     private const int MaxPerkSelectionsPerGrowth = 4;
+    private const int MaxTroopUpgradesPerGrowth = 3;
     private static readonly string[] GrowthAttributePreference = { "Control", "Vigor", "Endurance", "Cunning", "Social", "Intelligence" };
 
     private static async Task<JsonObject?> RunHeroGrowthIfDueAsync(IAgentHostCampaignNativeClient client, CancellationToken cancellationToken)
@@ -2872,6 +2874,36 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
             actionsExecuted++;
         }
 
+        // The roster can grow stronger too, and the offers are cheap in Gold compared to the fight they win:
+        // upgrade what the party screen currently marks available and affordable.
+        var troopsUpgraded = 0;
+        try
+        {
+            using var upgradeOptions = await client.ExecuteCampaignActionAsync("partyUpgradeOptions", new JsonObject(), cancellationToken);
+            var upgradeData = JsonNode.Parse(upgradeOptions.RootElement.GetRawText())?.AsObject()?["data"] as JsonObject;
+            var heroGold = ReadInt(upgradeData, "heroGold", 0);
+            var upgradePlans = (upgradeData?["options"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
+                .SelectMany(troop => (troop["upgradeTargets"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
+                    .Where(target => ReadBoolean(target, "isAvailable") && !ReadBoolean(target, "isInsufficient") &&
+                                     !ReadBoolean(target, "hasItemRequirement") &&
+                                     ReadInt(target, "goldCostPerUnit", 0) <= heroGold)
+                    .Select(target => new { TroopId = ReadString(troop, "troopId"), TargetIndex = ReadInt(target, "targetIndex", -1) }))
+                .Where(plan => !string.IsNullOrWhiteSpace(plan.TroopId) && plan.TargetIndex >= 0)
+                .Take(MaxTroopUpgradesPerGrowth)
+                .ToArray();
+            foreach (var plan in upgradePlans)
+            {
+                if (!await TryHeroGrowthActionAsync(client, "upgradeTroop",
+                        new JsonObject { ["troopId"] = plan.TroopId, ["upgradeTargetIndex"] = plan.TargetIndex }, cancellationToken, message => rejection = message)) continue;
+                troopsUpgraded++;
+                actionsExecuted++;
+            }
+        }
+        catch (AgentHostException exception)
+        {
+            rejection ??= exception.Message;
+        }
+
         if (actionsExecuted == 0) return null;
 
         using var afterDevelopment = await client.ExecuteCampaignActionAsync("characterDevelopment", new JsonObject(), cancellationToken);
@@ -2882,6 +2914,7 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
             ["focusSpent"] = focusSpent,
             ["attributesSpent"] = attributesSpent,
             ["perksSelected"] = perksSelected,
+            ["troopsUpgraded"] = troopsUpgraded,
             ["level"] = ReadInt(after, "level", ReadInt(before, "level", 0)),
             ["focusRemaining"] = ReadInt(after, "unspentFocusPoints", 0),
             ["attributesRemaining"] = ReadInt(after, "unspentAttributePoints", 0),

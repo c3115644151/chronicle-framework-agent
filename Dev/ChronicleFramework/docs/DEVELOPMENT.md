@@ -1,6 +1,14 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.819
+Contract version: 7.820
+
+## Contract 7.820 — 兵种升级接进成长步骤
+
+成长步骤不止主角自身：`RunHeroGrowthIfDueAsync` 现在还会读 `partyUpgradeOptions`，从 `options[].upgradeTargets[]` 里挑 `isAvailable` 且 `isInsufficient == false`、无物品需求、`goldCostPerUnit <= heroGold` 的目标，最多升 3 次 `upgradeTroop{troopId, upgradeTargetIndex}`，回执加 `troopsUpgraded`。`ValidateCampaignAction` 同步放行 `partyUpgradeOptions`（无参）与 `upgradeTroop`（精确两参），错参走 `native-upgrade-troop-arguments-invalid`。
+
+真机证据（`TestResults/20261201-011754`）：`hero-growth-applied actionsExecuted=1 focusSpent=1 troopsUpgraded=0`——开局队伍只有 1 名不可升级的成员，这条分支如实报 0，没有编造升级。
+
+未验证：真的升过兵的路径（需要可升级兵种的可弃存档），装备换新仍未接。
 
 ## Contract 7.819 — 父循环自己会花成长点（第一次"升级有后果"）
 

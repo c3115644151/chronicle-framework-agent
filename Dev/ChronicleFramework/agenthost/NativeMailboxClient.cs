@@ -652,6 +652,10 @@ internal sealed class NativeMailboxClient : IAgentHostVillageToolsQuestNativeCli
                 break;
             case "spendSkillFocus" when arguments.Count == 2 && HasText(arguments, "skillId") &&
                                         arguments["count"] is JsonValue focusCountNode && focusCountNode.TryGetValue<int>(out var focusCount) && focusCount >= 1:
+            case "partyUpgradeOptions" when arguments.Count == 0:
+                break;
+            case "upgradeTroop" when arguments.Count == 2 && HasText(arguments, "troopId") &&
+                                     arguments["upgradeTargetIndex"] is JsonValue upgradeIndexNode && upgradeIndexNode.TryGetValue<int>(out var upgradeIndex) && upgradeIndex >= 0:
             case "spendHeroAttribute" when arguments.Count == 1 && HasText(arguments, "attributeId"):
             case "selectPerk" when arguments.Count == 1 && HasText(arguments, "perkId"):
                 break;
@@ -659,6 +663,8 @@ internal sealed class NativeMailboxClient : IAgentHostVillageToolsQuestNativeCli
                 throw new AgentHostException("native-spend-skill-focus-arguments-invalid", "spendSkillFocus requires only an observed skillId and a positive count.");
             case "spendHeroAttribute":
                 throw new AgentHostException("native-spend-hero-attribute-arguments-invalid", "spendHeroAttribute requires only an observed attributeId.");
+            case "upgradeTroop":
+                throw new AgentHostException("native-upgrade-troop-arguments-invalid", "upgradeTroop requires only an observed troopId and upgradeTargetIndex.");
             case "selectPerk":
                 throw new AgentHostException("native-select-perk-arguments-invalid", "selectPerk requires only an observed perkId.");
             case "incidentSelect" when arguments.Count == 1 &&
