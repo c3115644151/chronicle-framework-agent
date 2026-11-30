@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -30,7 +30,7 @@ internal sealed class NativeMailboxClient : IAgentHostVillageToolsQuestNativeCli
     {
         // Renown comes from bandits outside visual range, so the bounded battle scope also owns
         // the settlement travel that brings them into sight.
-        "mapPartyTargets", "mapSettlementTargets", "move", "pursue", "dialogueSelect", "dialogueContinue", "menuSelect", "battleSkip", "battleFinish", "partyTakeAll", "partyLootTransferOne", "partyScreenDone", "inventoryTakeAll", "inventoryDone"
+        "mapPartyTargets", "mapSettlementTargets", "move", "attackHideout", "pursue", "dialogueSelect", "dialogueContinue", "menuSelect", "battleSkip", "battleFinish", "partyTakeAll", "partyLootTransferOne", "partyScreenDone", "inventoryTakeAll", "inventoryDone"
     };
 
     internal const string SlowCommandFileName = "native-slow-commands.jsonl";
@@ -878,7 +878,7 @@ internal sealed class NativeMailboxClient : IAgentHostVillageToolsQuestNativeCli
         var valid = action switch
         {
             "mapPartyTargets" or "mapSettlementTargets" or "dialogueContinue" or "battleSkip" or "battleFinish" or "partyScreenDone" or "inventoryTakeAll" or "inventoryDone" => arguments.Count == 0,
-            "move" => HasOnlyKeys(arguments, "settlementId") && HasText(arguments, "settlementId"),
+            "move" or "attackHideout" => HasOnlyKeys(arguments, "settlementId") && HasText(arguments, "settlementId"),
             "pursue" => HasOnlyKeys(arguments, "partyId") && HasText(arguments, "partyId"),
             "dialogueSelect" => HasOnlyKeys(arguments, "optionId") && HasText(arguments, "optionId"),
             "menuSelect" => HasOnlyKeys(arguments, "menuId", "optionId") && HasText(arguments, "menuId") && HasText(arguments, "optionId"),

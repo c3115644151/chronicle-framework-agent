@@ -1,6 +1,20 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.800
+Contract version: 7.801
+
+## Contract 7.801 — 藏身处是 renown 唯一不靠运气的目标；顺带修好 pause 校验读错字段
+
+7.800 留下的 renown 死结：地图上 `mapPartyTargets` 恒为 0（`Party.IsVisible` 过滤，真的没有可见队伍）、城镇竞技场当场说"短期内不会有任何比赛"、hideout 存在但 `move` 被安全策略以 `hostile settlement rejected by safe movement policy` 拒绝。三条零模型探针（`TestResults/_tmp/probe-*.ps1`）把这三点逐个坐实。
+
+改动一（mod）：新增 `attackHideout{settlementId}` —— `HandleMove` 与它共用 `MoveToSettlementTarget`，差别只有一条：**只有** `settlement.IsHideout` 的敌对定居点可以走过去，敌对城镇/城堡仍然被 `hostile settlement rejected by safe movement policy` 挡住。零模型验证（`TestResults/_tmp/hideout-assault/`）：`attackHideout hideout_mountain_18` 被接受，队伍真的走了 1.1 天抵达，并触发 `encounter_meeting` 与劫匪 `looters_380` 的地图会话（`bandit_start_defender_1` = 动手）。
+
+改动二（Host）：`AgentHostBattleSimulationLoop` 的 renown 狩猎在拿到全图 `mapSettlementTargets` 后**优先选可见 hideout**（`ChooseHideoutAssaultTarget`），目录里发 `attackHideout` 而不是 `move`；`IsHideoutTarget` 决定这一支，`native-renown-hunt-selection` 记录 `hideoutAssault`。白名单三处同步：`AgentHostCampaignLoop.BattleSimulationActions`、`NativeMailboxClient.BattleSimulationActions` 与 `ValidateBattleSimulationAction`（只接受 `settlementId`）。自测 `battle-loop-renown-hunt-prefers-a-visible-hideout-and-attacks-it`。
+
+改动三（真 bug）：`visible-hostile-native-pause-unverified` 在 `TestResults/20261130-142307` 复现，但**暂停其实成功了**——回执里 `data.effectiveModeAfter=Stop`、`campaignDayBefore==campaignDayAfter=91081.542`，而 `data.rawModeAfter=FastForwardStop`。校验读的是观察层的 `timeControlMode`，也就是**原始模式名**，于是把一次正确的暂停判成失败。现在同时看 `data.effectiveModeAfter`、原始 `Stop`，或 `FastForwardStop` 且回执里的战役日未动；trace 补 `effectiveModeAfter` / `pauseCampaignDayBefore/After`。
+
+真机（`TestResults/20261130-143340`，确定性 provider）：hideout 路线第一次真的打了起来——子流程 `incidentBattleSimulation` 以 `playerOutcome=captured`、`battleState=native-battle-mission-ended` 结束。队伍只有 14 人且金币为 0（前一轮招募把粮食吃空、成员饿到掉），打输被抓是合理结果，不是路由失败。
+
+未解决：赢一场需要先恢复补给与兵力（gold 腿必须先跑，再打 hideout）；被抓之后的 captivity 恢复路线尚未接到 hideout 战斗里。
 
 ## Contract 7.800 — 旅行快进不再靠猜：Host 用租约声明它要停表
 

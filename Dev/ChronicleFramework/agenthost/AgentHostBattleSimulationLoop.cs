@@ -335,13 +335,29 @@ internal static class AgentHostBattleSimulationLoop
                         ["nativeActionReceipt"] = pauseReceipt.DeepClone(),
                         ["timeControlModeBefore"] = modeBeforePause,
                         ["timeControlModeAfter"] = modeAfterPause,
+                        ["effectiveModeAfter"] = ReadString(pauseReceipt["data"] as JsonObject, "effectiveModeAfter"),
+                        ["pauseCampaignDayBefore"] = pauseReceipt["data"]?["campaignDayBefore"]?.DeepClone(),
+                        ["pauseCampaignDayAfter"] = pauseReceipt["data"]?["campaignDayAfter"]?.DeepClone(),
                         ["campaignDayBefore"] = double.IsFinite(dayBeforePause) ? JsonValue.Create(dayBeforePause) : null,
                         ["campaignDayAfter"] = double.IsFinite(dayAfterPause) ? JsonValue.Create(dayAfterPause) : null,
                         ["actionStartedUtc"] = pauseStartedUtc,
                         ["actionCompletedUtc"] = pauseCompletedUtc,
                         ["modelDecisionMade"] = false
                     });
-                    if (ReadString(pauseReceipt, "status") != "completed" || modeAfterPause != "Stop")
+                    // Native names the raw clock mode: a pause requested while the party was running at
+                    // fast-forward comes back as FastForwardStop, whose effective mode IS Stop and whose
+                    // campaign day does not move. Reading only the raw name failed a pause that worked.
+                    var pauseData = pauseReceipt["data"] as JsonObject;
+                    var pauseEffectiveAfter = ReadString(pauseData, "effectiveModeAfter");
+                    var pauseDayBefore = ReadDouble(pauseData, "campaignDayBefore", double.NaN);
+                    var pauseDayAfter = ReadDouble(pauseData, "campaignDayAfter", double.NaN);
+                    var pauseHoldsTheClock =
+                        string.Equals(modeAfterPause, "Stop", StringComparison.Ordinal) ||
+                        string.Equals(pauseEffectiveAfter, "Stop", StringComparison.Ordinal) ||
+                        (string.Equals(modeAfterPause, "FastForwardStop", StringComparison.Ordinal) &&
+                         double.IsFinite(pauseDayBefore) && double.IsFinite(pauseDayAfter) &&
+                         Math.Abs(pauseDayAfter - pauseDayBefore) < 1e-9);
+                    if (ReadString(pauseReceipt, "status") != "completed" || !pauseHoldsTheClock)
                     {
                         failure = "A visible hostile party needs a stable decision window, but the Native Campaign Pause did not verify stopped time.";
                         failureCode = "visible-hostile-native-pause-unverified";
@@ -556,7 +572,10 @@ internal static class AgentHostBattleSimulationLoop
                     }
                 }
                 if (huntSettlementId is null && farSettlementTargets is not null)
-                    huntSettlementId = ChooseFarHuntSettlementId(farSettlementTargets, huntSearchedSettlementIds, lastHuntSettlementId);
+                    // A visible hideout beats any settlement: the bandit party inside it comes out when
+                    // the party walks up, which is what the Renown target needs and nothing else gives.
+                    huntSettlementId = ChooseHideoutAssaultTarget(farSettlementTargets, huntSearchedSettlementIds)
+                        ?? ChooseFarHuntSettlementId(farSettlementTargets, huntSearchedSettlementIds, lastHuntSettlementId);
                 if (huntSettlementId is null && !travellingToHuntSettlement && huntTravelLegCount < MaxHuntTravelLegs)
                 {
                     // Nothing left inside the seeing range: sweep the wide list again rather than
@@ -570,6 +589,7 @@ internal static class AgentHostBattleSimulationLoop
                     AgentHostHarnessProgressTrace.RecordPassiveObservation("native-renown-hunt-selection", new JsonObject
                     {
                         ["chosenSettlementId"] = huntSettlementId,
+                        ["hideoutAssault"] = IsHideoutTarget(farSettlementTargets, huntSettlementId),
                         ["currentSettlementId"] = currentSettlementIdNow,
                         ["targetSettlementId"] = targetSettlementIdNow,
                         ["partyIsMoving"] = partyMovingNow,
@@ -577,8 +597,9 @@ internal static class AgentHostBattleSimulationLoop
                         ["searchedCount"] = huntSearchedSettlementIds.Count,
                         ["candidates"] = DescribeHuntCandidates(state)
                     });
+                var huntSettlementIsHideout = IsHideoutTarget(farSettlementTargets, huntSettlementId);
                 var catalog = BuildActionCatalog(state, observedTargets, requestedTargetId, battleWasStarted, mapPartyTargetsQueried,
-                    recoverPlayerCaptivity, deferredPartyTargetIds, rejectedEscapeOptionFingerprint, huntSettlementId);
+                    recoverPlayerCaptivity, deferredPartyTargetIds, rejectedEscapeOptionFingerprint, huntSettlementId, huntSettlementIsHideout);
                 var partyScreenDoneSuppressed = false;
                 if (parentPartySizeObjectiveUnmet && blockedPartyScreenDoneFingerprint is not null &&
                     string.Equals(blockedPartyScreenDoneFingerprint, currentPartyScreenFingerprint, StringComparison.Ordinal) &&
@@ -948,7 +969,7 @@ internal static class AgentHostBattleSimulationLoop
                         previousReceipt = targetsReceipt;
                     }
                 }
-                if (completed && action == "move" && !string.IsNullOrWhiteSpace(huntSettlementId) &&
+                if (completed && action is "move" or "attackHideout" && !string.IsNullOrWhiteSpace(huntSettlementId) &&
                     string.Equals(ReadString(arguments, "settlementId") ?? ReadString(arguments, "SettlementId"), huntSettlementId, StringComparison.Ordinal))
                 {
                     huntSearchedSettlementIds.Add(huntSettlementId!);
@@ -1215,7 +1236,7 @@ internal static class AgentHostBattleSimulationLoop
 
     internal static JsonArray BuildActionCatalog(JsonObject state, JsonArray observedTargets, string? targetId, bool battleWasStarted,
         bool mapPartyTargetsQueried, bool recoverPlayerCaptivity = false, ISet<string>? deferredPartyTargetIds = null,
-        string? rejectedEscapeOptionFingerprint = null, string? huntSettlementId = null)
+        string? rejectedEscapeOptionFingerprint = null, string? huntSettlementId = null, bool huntSettlementIsHideout = false)
     {
         var catalog = new JsonArray();
         var context = state["context"] as JsonObject ?? new JsonObject();
@@ -1415,9 +1436,11 @@ internal static class AgentHostBattleSimulationLoop
                 // Nothing hostile is in sight. Travel toward the next settlement instead of
                 // ending the Renown route: Native only reports parties inside visual range, so
                 // the bandits this objective needs are found by moving, not by another rescan.
+                // A hideout is the exception: it is a hostile settlement nobody may "move" to, and
+                // walking up to it is the one deterministic way to make bandits come out.
                 catalog.Add(new JsonObject
                 {
-                    ["action"] = "move",
+                    ["action"] = huntSettlementIsHideout ? "attackHideout" : "move",
                     ["arguments"] = new JsonArray("SettlementId"),
                     ["argumentValues"] = new JsonObject { ["SettlementId"] = new JsonArray(huntSettlementId) }
                 });
@@ -1557,6 +1580,22 @@ internal static class AgentHostBattleSimulationLoop
                                   !string.Equals(id, excludeSettlementId, StringComparison.Ordinal) &&
                                   !alreadySearched.Contains(id!));
     }
+
+    // A hideout holds a bandit party the map refuses to show: attacking it is the only renown route
+    // that does not depend on a random encounter appearing next to the party.
+    internal static string? ChooseHideoutAssaultTarget(JsonArray? wideTargets, ISet<string> alreadySearched)
+        => wideTargets?.OfType<JsonObject>()
+            .Where(row => string.Equals(ReadString(row, "type"), "hideout", StringComparison.Ordinal))
+            .Where(row => !string.IsNullOrWhiteSpace(ReadString(row, "id")))
+            .Where(row => !alreadySearched.Contains(ReadString(row, "id")!))
+            .Select(row => ReadString(row, "id"))
+            .FirstOrDefault();
+
+    private static bool IsHideoutTarget(JsonArray? wideTargets, string? settlementId)
+        => !string.IsNullOrWhiteSpace(settlementId) &&
+           wideTargets?.OfType<JsonObject>().Any(row =>
+               string.Equals(ReadString(row, "id"), settlementId, StringComparison.Ordinal) &&
+               string.Equals(ReadString(row, "type"), "hideout", StringComparison.Ordinal)) == true;
 
     internal static JsonArray BuildControlCatalog(JsonObject state, string? targetId, bool battleWasStarted, bool recoverPlayerCaptivity = false,
         bool huntTravelActive = false)
@@ -1884,6 +1923,19 @@ internal static class AgentHostBattleSimulationLoop
             throw new AgentHostException("battle-loop-self-test-renown-hunt-travel-missing", "With no visible hostile Bandit the Renown route must offer settlement travel toward the next unsearched settlement.");
         if (BuildActionCatalog(huntMap, new JsonArray(), null, false, true).Count != 0)
             throw new AgentHostException("battle-loop-self-test-renown-hunt-travel-without-target", "Settlement travel must only be published when the loop chose a search settlement.");
+        // A hideout is the one hostile settlement the Renown route may walk up to on purpose.
+        var hideoutWide = new JsonArray(
+            new JsonObject { ["id"] = "hideout_a", ["type"] = "hideout", ["distance"] = 85.3, ["hostile"] = true, ["underSiege"] = false },
+            new JsonObject { ["id"] = "town_wide_b", ["type"] = "town", ["distance"] = 88.1, ["hostile"] = false, ["underSiege"] = false });
+        var hideoutCatalog = BuildActionCatalog(huntMap, new JsonArray(), null, false, true, huntSettlementId: "hideout_a", huntSettlementIsHideout: true);
+        var hideoutDecision = new JsonObject { ["action"] = "attackHideout", ["arguments"] = new JsonObject { ["SettlementId"] = "hideout_a" } };
+        if (ChooseHideoutAssaultTarget(hideoutWide, new HashSet<string>(StringComparer.Ordinal)) != "hideout_a" ||
+            ChooseHideoutAssaultTarget(hideoutWide, new HashSet<string>(StringComparer.Ordinal) { "hideout_a" }) is not null ||
+            hideoutCatalog.Count != 1 || ReadString(hideoutCatalog[0] as JsonObject, "action") != "attackHideout" ||
+            !TryResolveDecision(hideoutDecision, hideoutCatalog, new JsonArray(), huntMap, new JsonArray(), null, out var hideoutAction,
+                out var hideoutArguments, out _, out _) || hideoutAction != "attackHideout" || ReadString(hideoutArguments, "settlementId") != "hideout_a")
+            throw new AgentHostException("battle-loop-self-test-hideout-assault-route-missing", "A visible unsearched hideout must be the Renown hunt target and travel as a Native attackHideout, not as an ordinary move.");
+        results.Add(new { scenario = "battle-loop-renown-hunt-prefers-a-visible-hideout-and-attacks-it", passed = true });
         var searchedHuntSettlements = new HashSet<string>(StringComparer.Ordinal) { "town_hunt_a" };
         if (ChooseHuntSettlementId(huntMap, searchedHuntSettlements) != "village_hunt_b" ||
             ChooseHuntSettlementId(huntMap, new HashSet<string>(StringComparer.Ordinal), "town_hunt_a") != "village_hunt_b" ||
@@ -2441,7 +2493,7 @@ internal static class AgentHostBattleSimulationLoop
 
     internal static async Task<IReadOnlyList<object>> RunTransportSelfTestsAsync()
     {
-        const string actionNames = "[\"mapPartyTargets\",\"pursue\",\"dialogueSelect\",\"dialogueContinue\",\"menuSelect\",\"battleSkip\",\"battleFinish\",\"partyTakeAll\",\"partyLootTransferOne\",\"partyScreenDone\",\"inventoryTakeAll\",\"inventoryDone\"]";
+        const string actionNames = "[\"mapPartyTargets\",\"attackHideout\",\"pursue\",\"dialogueSelect\",\"dialogueContinue\",\"menuSelect\",\"battleSkip\",\"battleFinish\",\"partyTakeAll\",\"partyLootTransferOne\",\"partyScreenDone\",\"inventoryTakeAll\",\"inventoryDone\"]";
         using var request = JsonDocument.Parse("{\"runId\":\"selftest-battle\",\"goal\":\"Resolve one visible bandit battle with Send Troops and verify outcomes.\",\"parentProcessId\":321,\"maxDecisions\":30,\"maxElapsedSeconds\":20,\"allowedActionNames\":" + actionNames + "}");
         var client = new FakeBattleSimulationNativeClient();
         var provider = new FakeBattleSimulationDecisionProvider();

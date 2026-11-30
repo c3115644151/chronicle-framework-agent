@@ -352,6 +352,9 @@ internal sealed partial class ChronicleAgentProtocol
             case "move":
                 HandleMove(behavior, commandId, action, command);
                 break;
+            case "attackHideout":
+                HandleAttackHideout(behavior, commandId, action, command);
+                break;
             case "moveToPoint":
                 HandleMoveToPoint(behavior, commandId, action, command);
                 break;

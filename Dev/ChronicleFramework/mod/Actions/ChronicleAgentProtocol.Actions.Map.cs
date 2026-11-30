@@ -167,6 +167,20 @@ internal sealed partial class ChronicleAgentProtocol
     private void HandleMove(ChronicleCampaignBehavior behavior, string commandId, string action, string command)
     {
         EnsureNoActiveMapIncident("settlement movement");
+        MoveToSettlementTarget(behavior, commandId, action, command, allowHostileHideout: false);
+    }
+
+    // A bandit hideout is a hostile settlement on purpose: the only thing the player can do with it is walk to it
+    // and take the fight. Safe movement keeps refusing hostile towns and castles, and the one visible hideout is
+    // the deterministic renown source the hunt otherwise never finds because bandit parties avoid a strong party.
+    private void HandleAttackHideout(ChronicleCampaignBehavior behavior, string commandId, string action, string command)
+    {
+        EnsureNoActiveMapIncident("hideout assault");
+        MoveToSettlementTarget(behavior, commandId, action, command, allowHostileHideout: true);
+    }
+
+    private void MoveToSettlementTarget(ChronicleCampaignBehavior behavior, string commandId, string action, string command, bool allowHostileHideout)
+    {
         if (ChronicleInquiryAdapter.IsInquiryOpen || MapScreen.Instance?.IsEscapeMenuOpened == true || PlayerEncounter.IsActive || MobileParty.MainParty.CurrentSettlement != null || MobileParty.MainParty.MapEvent != null)
             throw new InvalidOperationException("settlement movement requires the unobstructed Campaign Map with no Native menu, Escape menu, Inquiry, or active Encounter"
                 + " | inquiryOpen=" + ChronicleInquiryAdapter.IsInquiryOpen
@@ -188,7 +202,8 @@ internal sealed partial class ChronicleAgentProtocol
             !settlement.SiegeEvent.IsBlockadeActive && settlement.Party?.MapEvent == null &&
             MobileParty.MainParty.SiegeEvent == null && MobileParty.MainParty.BesiegerCamp == null &&
             settlement.SiegeEvent.CanPartyJoinSide(PartyBase.MainParty, BattleSideEnum.Attacker);
-        if (settlement.MapFaction != null && FactionManager.IsAtWarAgainstFaction(MobileParty.MainParty.MapFaction, settlement.MapFaction) && !canJoinExistingSiegeAsAttacker)
+        var hostileSettlement = settlement.MapFaction != null && FactionManager.IsAtWarAgainstFaction(MobileParty.MainParty.MapFaction, settlement.MapFaction);
+        if (hostileSettlement && !canJoinExistingSiegeAsAttacker && !(allowHostileHideout && settlement.IsHideout))
             throw new InvalidOperationException("hostile settlement rejected by safe movement policy");
         Helpers.NavigationHelper.GetInteractionDataForMainParty(settlement, out var canNavigateToSettlement, out _, out _);
         if (!canNavigateToSettlement) throw new InvalidOperationException("settlement is not currently navigable by the main party");
