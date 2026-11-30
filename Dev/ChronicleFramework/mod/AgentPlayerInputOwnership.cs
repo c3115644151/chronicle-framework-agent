@@ -46,7 +46,27 @@ internal static class ChroniclePlayerInputOwnership
 
     // Travel pace asks one question: may the mod move the game clock on the player's behalf right now?
     internal static bool AgentOwnsInputForPace =>
-        !_playerTakeover && (ChronicleAgentRuntimeController.ShouldOwnPlayerInput || IsHarnessAgentInputLockRequested());
+        !_playerTakeover && (ChronicleAgentRuntimeController.ShouldOwnPlayerInput || IsHarnessAgentInputLockRequested() || HasLiveHostSession());
+
+    // The Host writes agent-live-status.json on every decision and agent-pace.json on every lease. A file
+    // written within the last 90 seconds means an agent session is steering this party, even when the
+    // runtime controller's own flag reads false: TestResults/20261130-231118 ran a live Host with
+    // hostOwnsInput=False, so travel never fast-forwarded and the map crawled at 1x.
+    private static bool HasLiveHostSession()
+    {
+        try
+        {
+            var directory = ChronicleAgentControlChannel.ProtocolRoot();
+            foreach (var name in new[] { ChronicleAgentControlChannel.LiveStatusFileName, "agent-pace.json" })
+            {
+                var path = System.IO.Path.Combine(directory, name);
+                if (!System.IO.File.Exists(path)) continue;
+                if ((DateTime.UtcNow - System.IO.File.GetLastWriteTimeUtc(path)).TotalSeconds <= 90) return true;
+            }
+        }
+        catch { }
+        return false;
+    }
     private static bool _pauseGuardInstalled;
     private static bool _stopKeyWasDown;
     private static bool _failsafeTakeoverKeyWasDown;
