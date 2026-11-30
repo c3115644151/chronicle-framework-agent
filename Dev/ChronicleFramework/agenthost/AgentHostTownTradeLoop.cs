@@ -509,7 +509,11 @@ internal static class AgentHostTownTradeLoop
                         ["itemViewModelId"] = ReadString(draftData, "itemViewModelId") ?? ReadString(previousReceipt, "itemViewModelId"),
                         ["postconditionPassed"] = true,
                         ["claimedGoldInverse"] = closedBy == "native-settled-then-closed",
-                        ["acceptedSettlementUnverified"] = closedBy != "native-settled-then-closed"
+                        // Even when the poll sees the Gold land, this receipt carries no market or roster counters,
+                        // so it may not claim a verified postcondition: VerifyBuyReceipt would fail and the whole
+                        // provisioning round reported town-trade-native-commit-unverified after a real purchase
+                        // (TestResults/20261201-025433). The observed inverse travels in claimedGoldInverse instead.
+                        ["acceptedSettlementUnverified"] = true
                     };
                     receipt = acceptedReceipt;
                     ledger.Trace.Add(new JsonObject
