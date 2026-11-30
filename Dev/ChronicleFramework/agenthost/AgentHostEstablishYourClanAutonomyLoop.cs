@@ -1361,6 +1361,33 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                                                    afterProvisionsElement.ValueKind == JsonValueKind.Object
                             ? JsonNode.Parse(afterProvisionsElement.GetRawText())?.AsObject()
                             : null;
+                        // The provisioning child leaves the Town menu open for exactly one moment, and the
+                        // next leg takes over inside the same iteration (TestResults/20261201-062233 went
+                        // provisioning -> companions in three seconds), so the loop-top gate never sees it.
+                        // Take the arena door here, with the fresh state the child just produced.
+                        if (arenaEntryAttempts < MaxArenaEntryAttempts && afterProvisionsState is not null &&
+                            client is IAgentHostCampaignNativeClient arenaAfterProvisionsStateClient &&
+                            client is IAgentHostArenaEntryNativeClient arenaAfterProvisionsEntryClient &&
+                            client is IAgentHostTournamentNativeClient arenaAfterProvisionsTournamentClient)
+                        {
+                            var arenaAfterProvisions = await TryEnterArenaAsync(request, afterProvisionsState,
+                                arenaAfterProvisionsStateClient, arenaAfterProvisionsEntryClient,
+                                arenaAfterProvisionsTournamentClient, provider, ledger, elapsed.Token,
+                                attempt: arenaEntryAttempts + 1);
+                            if (arenaAfterProvisions is not null)
+                            {
+                                arenaEntryAttempts++;
+                                nativeActions += ReadInt(arenaAfterProvisions, "actionsExecuted", 0);
+                                objectiveRuns.Add(new JsonObject
+                                {
+                                    ["objectiveId"] = "arenaIncome",
+                                    ["status"] = ReadString(arenaAfterProvisions, "status"),
+                                    ["termination"] = arenaAfterProvisions["termination"]?.DeepClone(),
+                                    ["actionsExecuted"] = ReadInt(arenaAfterProvisions, "actionsExecuted", 0)
+                                });
+                                continue;
+                            }
+                        }
                         // A provisioning slice that stopped inside the market leaves the party in a
                         // Native screen, and the next objective child then fails with a map it cannot
                         // reach (TestResults/20261130-161345 died that way). Close the screen here.
