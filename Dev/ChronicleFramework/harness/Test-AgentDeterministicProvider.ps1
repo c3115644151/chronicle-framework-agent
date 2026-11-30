@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+﻿#Requires -Version 7.0
 [CmdletBinding()]
 param([int]$Port = 0, [string]$ReadyFile = '', [switch]$SelfTest)
 
