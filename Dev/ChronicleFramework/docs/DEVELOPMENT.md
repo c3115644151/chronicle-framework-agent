@@ -1,7 +1,14 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.829
+Contract version: 7.830
 
+## Contract 7.830 — 冻住时至少留下「最后一个动作」
+
+连跑两次都在同一个症状上停住：进度文件不再增长，`agent-live-status.json` 停在某个 phase，游戏进程还活着。既没有异常，也没有失败码——因为 Host 是在**等一个永远不回的原生调用**，而当时没有任何记录说明那是哪一个动作。
+
+改动（`mod/AgentProtocol.cs`）：每条命令在分发之前写一行 `agent-protocol-command-start|action=<action>|commandId=<id>`。正常跑动下它只是心跳；一旦冻结，mod 日志的最后一行就是答案。
+
+真机证据（`20261201-031*` 起跑后）：日志里出现连续的 `action=move / state / questDetails / state ...` 行，说明心跳按预期工作、每条命令都有记录。尚未等到一次冻结来指出真凶——下一轮直接看最后一行。
 ## Contract 7.829 — 成长动作不再能冻住整轮
 
 `20261201-025959` 在一场牢狱战斗之后彻底停住：`agent-live-status.json` 永远停在 `phase=issuing one Native action, utc=19:03:07`，进度文件不再增长，而游戏进程仍然活着、`agent-travel-pace|fastForward=true` 还在刷。也就是说 Host 卡在一个永远不回的原生动作上（成长步骤打开背包是最可疑的一处）。

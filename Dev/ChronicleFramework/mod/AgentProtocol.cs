@@ -159,6 +159,9 @@ internal sealed partial class ChronicleAgentProtocol
 
             var action = ReadString(command, "action") ?? "unknown";
             currentAction = action;
+            // One line per command start: when a Native handler never answers, this is the only record of what
+            // the game was asked to do (TestResults/20261201-025959 froze with nothing after the last action).
+            ChronicleDiagnostics.Write($"agent-protocol-command-start|action={action}|commandId={commandId}");
             var expectedNativeSessionId = ReadString(command, "expectedNativeSessionId");
             if (expectedNativeSessionId != null && !string.Equals(expectedNativeSessionId, behavior.AgentRuntimeSessionId, StringComparison.Ordinal))
             {
