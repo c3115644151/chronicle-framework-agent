@@ -746,6 +746,7 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
         var maxElapsedSeconds = Math.Clamp(ReadInt(request, "maxElapsedSeconds", 86400), 1, 86400);
         var nativeActions = 0;
         var banditPursuitSimulationCount = 0;
+        var banditDisengageAttempts = 0;
         var checkpointClient = client as IAgentHostCampaignCheckpointNativeClient;
         JsonObject? campaignCheckpoint = null;
         var objectiveAttemptMemory = AgentHostEycObjectiveAttemptMemory.Empty();
@@ -1872,6 +1873,28 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                             ["replayedChildActions"] = false
                         });
                         if (pursuitCompleted) continue;
+                        // The bandit that stopped the move is still standing next to the party, and the next
+                        // plan will walk into it again. One bounded disengage move away from the interrupted
+                        // target, at the travel pace the mod now holds, is what a player would do.
+                        var pursuitTermination = ReadString(pursuitBattle, "termination");
+                        if (banditDisengageAttempts < MaxBanditDisengageAttempts &&
+                            pursuitTermination is "native-encounter-left-no-battle" or "passive-wait-limit" or
+                                "host-stop-requested" or "native-action-result-ambiguous")
+                        {
+                            banditDisengageAttempts++;
+                            var disengage = await TryDisengageFromVisibleBanditAsync(pursuitBattleClient, failedState.RootElement, elapsed.Token);
+                            ledger.Trace.Add(new JsonObject
+                            {
+                                ["stage"] = disengage.Moved ? "native-bandit-disengage-move" : "native-bandit-disengage-unavailable",
+                                ["objectiveId"] = objectiveId,
+                                ["attempt"] = banditDisengageAttempts,
+                                ["excludedSettlementId"] = disengage.ExcludedSettlementId,
+                                ["chosenSettlementId"] = disengage.ChosenSettlementId,
+                                ["nativeActionsExecuted"] = disengage.Moved ? 1 : 0,
+                                ["partyIsMoving"] = disengage.PartyIsMoving
+                            });
+                            if (disengage.Moved) nativeActions++;
+                        }
                     }
                     if (ShouldRouteToBattleSimulation(failedState.RootElement, childFailureCode) &&
                         client is IAgentHostBattleSimulationNativeClient incidentBattleClient)
@@ -2764,6 +2787,57 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
 
     internal const int MaxEncounterClearedReplans = 12;
     internal const int MaxBanditPursuitSimulations = 6;
+    internal const int MaxBanditDisengageAttempts = 2;
+
+    // Walk away from the bandit instead of replanning straight back into it. The move goes to the nearest
+    // safe settlement that is not the one the interruption stopped us short of, and it is verified by the
+    // fresh Native state rather than assumed from the receipt.
+    private static async Task<(bool Moved, string? ExcludedSettlementId, string? ChosenSettlementId, bool PartyIsMoving)>
+        TryDisengageFromVisibleBanditAsync(IAgentHostBattleSimulationNativeClient client, JsonElement interruptedNative, CancellationToken cancellationToken)
+    {
+        var interruptedTarget = interruptedNative.ValueKind == JsonValueKind.Object &&
+                                interruptedNative.TryGetProperty("state", out var interruptedState)
+            ? (interruptedState.TryGetProperty("location", out var interruptedLocation) ? ReadString(interruptedLocation, "targetSettlementId") : null)
+            : null;
+        try
+        {
+        using var targets = await client.ExecuteBattleSimulationActionAsync("mapSettlementTargets", new JsonObject(), cancellationToken);
+        if (ReadString(targets.RootElement, "status") != "completed") return (false, interruptedTarget, null, false);
+        var rows = targets.RootElement.TryGetProperty("data", out var data) &&
+                   data.TryGetProperty("mapSettlementTargets", out var list) && list.ValueKind == JsonValueKind.Array
+            ? list
+            : default;
+        if (rows.ValueKind != JsonValueKind.Array) return (false, interruptedTarget, null, false);
+        var chosen = rows.EnumerateArray()
+            .Where(row => row.ValueKind == JsonValueKind.Object)
+            .Where(row => ReadString(row, "type") is "town" or "village")
+            .Where(row => !ReadBoolean(row, "hostile") && !ReadBoolean(row, "underSiege"))
+            .Where(row => ReadString(row, "id") is string id && !string.IsNullOrWhiteSpace(id) &&
+                          !string.Equals(id, interruptedTarget, StringComparison.Ordinal))
+            .OrderBy(row => ReadDoubleNumber(row, "distance") ?? double.MaxValue)
+            .Select(row => ReadString(row, "id"))
+            .FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(chosen)) return (false, interruptedTarget, null, false);
+        using var move = await client.ExecuteBattleSimulationActionAsync("move",
+            new JsonObject { ["settlementId"] = chosen }, cancellationToken);
+        var moved = ReadString(move.RootElement, "status") == "completed";
+        var moving = false;
+        if (moved)
+        {
+            using var after = await client.ReadStateAsync(cancellationToken);
+            var party = after.RootElement.TryGetProperty("state", out var s) && s.TryGetProperty("party", out var partyNode) && partyNode.ValueKind == JsonValueKind.Object ? JsonNode.Parse(partyNode.GetRawText()) as JsonObject : null;
+            moving = ReadBoolean(party, "isMoving");
+        }
+        return (moved, interruptedTarget, chosen, moving);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception)
+        {
+            // Walking away is a convenience, never a requirement: a rejected disengage must leave the parent
+            // free to replan instead of failing the whole run on a move it never needed.
+            return (false, interruptedTarget, null, false);
+        }
+    }
     internal const int MaxConversationLeaves = 4;
     internal const int MaxMissionConversationDecisions = 16;
         internal const int MaxMissionConversationSurfaceRetries = 4;
@@ -2867,6 +2941,9 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
         }
         return result;
     }
+
+    private static double? ReadDoubleNumber(JsonElement row, string name) =>
+        row.ValueKind == JsonValueKind.Object && row.TryGetProperty(name, out var node) && node.ValueKind == JsonValueKind.Number && node.TryGetDouble(out var value) ? value : (double?)null;
 
     private static bool ReadBoolean(JsonObject? node, string name) => node?[name] is JsonValue value && value.TryGetValue<bool>(out var result) && result;
     private static bool ReadBoolean(JsonElement element, string name) => element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;

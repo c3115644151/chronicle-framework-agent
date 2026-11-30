@@ -1,6 +1,6 @@
-﻿# Chronicle Framework 开发与 Harness 契约
+# Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.798
+Contract version: 7.799
 
 ## Contract 7.747 — Host 有界驱动 Mission 会话（首次真机走通遭遇对话）
 
@@ -2312,6 +2312,19 @@ A0/A30/A60: day=91077.375, moving=False, tc=StoppablePlay   （仍然完全不�
 ```
 
 一次变更只推进一个验收层或一个消费者。新 API 先 Probe；行为代码先只读；写入原版状态前必须有基线、回滚和回归测试。
+
+## Contract 7.799 — 被同一只土匪反复打断时，先走开，而不是原地重规划
+
+真机 `TestResults/20261130-101429` 暴露的抖动链：土匪打断定居点移动 → 追击进入遭遇 → 子流程以 `native-encounter-left-no-battle` 结束（队伍 1 人时确定性 provider 按"打不过不打"的判据拒绝开战）→ 父循环把该目标标成不可用并重规划 → 新目标又朝同一只土匪走过去 → 再次被打断。整轮 65 决策、7 次子流程，没有一个目标推进。
+
+改动（`agenthost/AgentHostEstablishYourClanAutonomyLoop.cs`）：
+- 追击子流程没打完就结束（`native-encounter-left-no-battle` / `passive-wait-limit` / `host-stop-requested` / `native-action-result-ambiguous`）时，父循环做一次**有界脱离**：`mapSettlementTargets` → 选最近的安全城镇/村庄、且**不是**刚才被截断的那个目标 → `move{settlementId}` → 读新状态确认 `partyIsMoving`；
+- 上限 `MaxBanditDisengageAttempts = 2`；trace `native-bandit-disengage-move` / `native-bandit-disengage-unavailable` 记录 attempt、被排除的目标、新目标、是否真的在移动；
+- 脱离**是尽力而为**：`mapSettlementTargets`/`move` 任何异常都只返回未移动，不允许把整轮跑挂（上一版就因为在参数名上用了 `SettlementId` 而以 `native-battle-simulation-arguments-invalid` 直接结束整轮——信箱校验只接受 `settlementId`）。
+
+真机证据：`TestResults/20261130-103135` 里首次出现 `incidentBanditPursuitSimulation completed a=8`（追击子流程**完成**并执行了 8 个原生动作，种子目标生效的直接结果）；同轮 partySize 因此推进到 `party-capacity-blocked-until-renown`（这是合法的下一个瓶颈：队伍要扩员先得有声望）。
+
+未解决：脱离后仍可能被另一只土匪接近；被容量卡住的 partySize 腿现在需要 renown 腿先打出胜利，而队伍 1 人时确定性 provider 的"打不过不打"判据不允许开战——下一步要在"先招少量人再打"与"绕开路过的土匪"之间做出可验证的选择。
 
 ## Contract 7.798 — 让队伍在地图上真的跑起来（旅行快进），并修掉它和决策停顿的冲突
 
