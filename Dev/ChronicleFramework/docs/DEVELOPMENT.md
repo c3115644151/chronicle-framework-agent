@@ -1,6 +1,14 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.824
+Contract version: 7.825
+
+## Contract 7.825 — 面板成长行补上"换装"
+
+`mod/AgentStatusPanel.cs` 的 `GrowthLine` 增加 `换装 +N`（读 `progress.growth.gearEquipped`），与专精/属性/Perk/升兵并列。
+
+证据：mod 编译通过；用注入的合成状态（`gearEquipped=1, focusSpent=4`）重新抓帧 `TestResults/_tmp/panel-look/panel-growth-tight.png`（560x520 裁剪）。**未验证**：这一行文字的实际可读性——没有 OCR 手段，缩图上无法确认渲染内容，需要人工过目。
+
+同轮受阻记录（不要重复尝试）：`saveauto1/2/3` 与 `ChronicleEycDev-opening-20261126` 的 `state.economy.gold` 实测都是 **0**（开局夹具的 1000 金是剧情推进后才到手），所以"买一件更好的护甲再换装"这条路当前无法用现成存档验证；`saveauto3` 背包里的散装装备（鞋 v111 / 头巾 v138 / 布衣 v98）都比身上差。
 
 ## Contract 7.824 — 换装提交回路打通（原生实证）
 

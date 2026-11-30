@@ -341,7 +341,9 @@ internal static class ChronicleAgentStatusPanel
         var perks = Raw(growth, "perksSelected");
         var troops = Raw(growth, "troopsUpgraded");
         if (level == "—" && focus == "—" && attributes == "—" && perks == "—" && troops == "—") return string.Empty;
-        return "【成长】等级 " + level + " · 专精 +" + focus + " · 属性 +" + attributes + " · Perk +" + perks + " · 升兵 +" + troops;
+        var gear = Raw(growth, "gearEquipped");
+        return "【成长】等级 " + level + " · 专精 +" + focus + " · 属性 +" + attributes + " · Perk +" + perks +
+            " · 升兵 +" + troops + " · 换装 +" + gear;
     }
 
     // The player's eye lands on one thing first: whether the agent needs them. Everything else is context.
