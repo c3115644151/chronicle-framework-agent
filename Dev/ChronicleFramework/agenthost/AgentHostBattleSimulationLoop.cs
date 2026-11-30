@@ -3381,7 +3381,7 @@ internal static class AgentHostBattleSimulationLoop
                 ["nativeSessionId"] = "fake-session"
             };
             if (action == "mapPartyTargets")
-                response["data"] = new JsonObject { ["mapPartyTargets"] = new JsonArray(new JsonObject { ["id"] = "bandit-1", ["name"] = "Bandit Party", ["type"] = "bandit", ["distance"] = 2.0, ["hostile"] = true }) };
+                response["data"] = new JsonObject { ["mapPartyTargets"] = new JsonArray(new JsonObject { ["id"] = "bandit-1", ["name"] = "Bandit Party", ["type"] = "bandit", ["distance"] = 2.0, ["hostile"] = true, ["members"] = 12, ["healthyMemberCount"] = 12 }) };
             return Task.FromResult(JsonDocument.Parse(response.ToJsonString()));
         }
 
