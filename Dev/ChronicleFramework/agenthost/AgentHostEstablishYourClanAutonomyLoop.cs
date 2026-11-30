@@ -2548,7 +2548,10 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
             "training-issue-direct-offer-unavailable" or "training-issue-direct-offer-rejected" or "gold-sale-budget-exhausted-safe-map-recovered";
         if (objectiveId == "renown") return termination is "provider-failure-returned-to-map" or "no-safe-action" or "native-encounter-left-no-battle";
         if (objectiveId is "partySize" or "companions")
-            return termination is "native-journal-refresh-pending" or "native-tavern-entry-transition-not-observed" or "recruitment-route-unavailable" or "companion-route-unavailable" or "companion-model-stopped" or "recruitment-model-stopped" or "recruitment-model-stopped-with-safe-actions" or "party-capacity-blocked-until-renown" or "provider-failure-returned-to-map" or "companion-provider-failure-returned-to-map";
+            // A bandit that interrupted travel, plus the pursuit/disengage attempt that followed, leaves the
+            // route blocked for now but the goal reachable: block this leg and let the planner pick another
+            // instead of failing the whole EYC run (TestResults/20261130-151949 died exactly here).
+            return termination is "native-journal-refresh-pending" or "native-tavern-entry-transition-not-observed" or "recruitment-route-unavailable" or "companion-route-unavailable" or "companion-model-stopped" or "recruitment-model-stopped" or "recruitment-model-stopped-with-safe-actions" or "party-capacity-blocked-until-renown" or "recruitment-gold-reserve-kept-for-provisions" or "native-visible-hostile-bandit-interrupted-settlement-move" or "provider-failure-returned-to-map" or "companion-provider-failure-returned-to-map";
         return false;
     }
 

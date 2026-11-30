@@ -9,6 +9,9 @@ namespace ChronicleFramework.AgentHost;
 
 internal static class AgentHostEstablishClanRecruitmentLoop
 {
+    // Grain still has to be affordable after a hiring spree; this reserve is what keeps the party from
+    // starving itself into desertion and then losing the next fight for free (contract 7.803).
+    internal const int MinimumGoldReserveForProvisions = 120;
     private const int SettlementTargetPageSize = 12;
     private const string QuestId = "rebuild_player_clan_storymode_quest";
     private const string RecruitmentMenuOptionId = "recruit_volunteers";
@@ -892,6 +895,23 @@ internal static class AgentHostEstablishClanRecruitmentLoop
                 var objective = AgentHostEstablishYourClanGoalLoop.BuildObjectiveSnapshot(journal);
                 if (ReadBoolean(objective["partySize"] as JsonObject, "met"))
                     return BuildResult("completed", "native-party-size-journal-target-met", "The original Journal reports the dynamic PartySize objective as met.", null, state, currentRecruitOffers, journal, objective);
+                if (ReadBoolean(objective["partySize"] as JsonObject, "met") == false &&
+                    (ReadNumber(state["economy"] as JsonObject, "gold") ?? 0) <= MinimumGoldReserveForProvisions)
+                {
+                    // Hiring past the provisions reserve is a self-inflicted defeat: stop this leg and let
+                    // the parent replan toward Gold so the party can eat before it grows again.
+                    ledger.Trace.Add(new JsonObject
+                    {
+                        ["stage"] = "party-size-blocked-by-provisions-reserve",
+                        ["gold"] = ReadNumber(state["economy"] as JsonObject, "gold"),
+                        ["partyFood"] = ReadNumber(state["party"] as JsonObject, "food"),
+                        ["reserve"] = MinimumGoldReserveForProvisions,
+                        ["nativeRecruitAttempted"] = false
+                    });
+                    return BuildResult("interrupted", "recruitment-gold-reserve-kept-for-provisions",
+                        "The party's Gold is at or below the provisions reserve; recruiting now would leave no money for food.",
+                        "recruitment-gold-reserve-kept-for-provisions", state, currentRecruitOffers);
+                }
                 if (IsPartySizeBlockedAtNativeCapacityUntilRenown(state, objective))
                 {
                     ledger.Trace.Add(new JsonObject
@@ -1652,8 +1672,12 @@ internal static class AgentHostEstablishClanRecruitmentLoop
             .ThenBy(offer => ReadNumber(offer, "slot") ?? double.MaxValue)
             .ThenBy(offer => ReadString(offer, "troopId"), StringComparer.Ordinal)
             .ToArray() ?? Array.Empty<JsonObject>();
+        // Spending the last coin on recruits starves the party: TestResults/20261130-150533 ran the
+        // fixture to Gold 0 with food 0.75, lost its troops to desertion and then lost every fight.
+        // Keep a provisions reserve, so the commander can still buy grain after hiring.
+        var spendableGold = Math.Max(0, gold - MinimumGoldReserveForProvisions);
         var offers = allEligibleOffers
-            .Where(offer => (ReadNumber(offer, "cost") ?? double.MaxValue) <= gold)
+            .Where(offer => (ReadNumber(offer, "cost") ?? double.MaxValue) <= spendableGold)
             .ToArray();
         if (offers.Length == 0) return new JsonArray();
         var action = new JsonObject { ["action"] = "recruit", ["arguments"] = new JsonArray("ownerId", "troopId", "slot", "confirmPartySizeWarning") };
@@ -1681,7 +1705,7 @@ internal static class AgentHostEstablishClanRecruitmentLoop
         var remainingTarget = journalTarget - partySize;
         var remainingCapacity = partyCapacity - partySize;
         if (allEligibleOffers.Length > 1 && allEligibleOffers.Length <= remainingTarget &&
-            allEligibleOffers.Length <= remainingCapacity && bulkCost <= gold &&
+            allEligibleOffers.Length <= remainingCapacity && bulkCost <= spendableGold &&
             IsIntegralInRange(partySize, 0, int.MaxValue) && IsIntegralInRange(partyCapacity, 0, int.MaxValue) &&
             IsIntegralInRange(journalTarget, 0, int.MaxValue) && IsIntegralInRange(bulkCost, 0, int.MaxValue))
         {

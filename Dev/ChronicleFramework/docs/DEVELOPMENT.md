@@ -1,6 +1,22 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.802
+Contract version: 7.803
+
+## Contract 7.803 — 先吃饭再招人：招募腿的补给储备，以及不再把“被土匪打断”当成整轮失败
+
+7.802 的两场胜利之后，`TestResults/20261130-150533` 把下一个病灶暴露得很直白：金 0、食物 0.75，队伍从 20 人一路掉到 1 人，然后每场都输（`captured` 反复出现）。原因是招募腿把最后一枚金币花在募兵上，队伍随即饿到掉人；`TestResults/20261130-152811` 同样以 `mem=1`、`gold=15` 收场。
+
+改动（`agenthost/AgentHostEstablishClanRecruitmentLoop.cs`）：
+- 新增 `MinimumGoldReserveForProvisions = 120`。招聘目录的可用兵源改为“成本 ≤ 金 − 储备”，`recruitAll` 的总额校验用同一个 `spendableGold`；
+- 金已跌到储备线以下且 Journal PartySize 未达成时，腿立刻以 `recruitment-gold-reserve-kept-for-provisions` 结束并记录 `party-size-blocked-by-provisions-reserve`（gold / partyFood / reserve / nativeRecruitAttempted=false），不再把预算耗在“招不了兵还想招”。
+
+配套两处：
+- `IsSafeObjectiveRouteUnavailable` 的 partySize/companions 集合补 `recruitment-gold-reserve-kept-for-provisions` 与 `native-visible-hostile-bandit-interrupted-settlement-move`。后者是 `TestResults/20261130-151949` 整轮猝死的原因：追击+脱离都已经跑过，父循环却把同一次打断当致命失败；现在标记该腿不可用并让规划器换腿（`TestResults/20261130-152811` 之后同一轮连续穿过多次打断继续跑）。
+- EYC 编排脚本的决策预算 160 → 400（`TestResults/_tmp/run-deterministic-eyc.ps1`）：160 只在两场胜利后就用完，四目标还差一大截；这是编排预算，不是产品默认。
+
+真机（`TestResults/20261130-153951`，确定性 provider）：储备线首次生效——`partySize interrupted recruitment-gold-reserve-kept-for-provisions`，随后父循环改走 Gold 腿并真的完成一次原生卖出（`gold completed one-native-sale-and-journal-gold-increase-verified`），renown 已在 22.295。这条链就是“先卖货换粮、再扩员、再打”的最小形态。
+
+未解决：Gold 目标本身是 2000，卖出一次只挣到几十；声望 22/50 仍需约 12 场胜利。真正让 EYC 闭环的下一步是**补给购买**（用刚挣到的钱在集市买粮），否则储备线只能防止崩盘，不能让队伍长大。
 
 ## Contract 7.802 — 把“时钟已停”当成一个事实，而不是一个字符串
 
