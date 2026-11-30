@@ -648,9 +648,19 @@ internal static class AgentHostTownTradeLoop
             {
                 var offers = GetBuyableGoods(previousReceipt);
                 if (offers.Length == 0) return new JsonArray(new JsonObject { ["action"] = "tradeCancel", ["arguments"] = new JsonArray() });
-                var itemIds = new JsonArray(offers.Select(offer => (JsonNode?)JsonValue.Create(ReadString(offer, "viewModelItemId"))).ToArray());
-                var amounts = BuildAmountCandidates(offers, ReadInt(state["economy"] as JsonObject, "gold", -1), maxPurchaseUnits);
-                if (amounts.Count == 0) return new JsonArray();
+                // The trade screen reports MainHero.Gold itself, and the Campaign state's economy.gold lags
+                // behind it while the market is open: quoting from the stale number made Native reject the
+                // draft with "exceeds MainHero's current Gold" (TestResults/20261130-205906).
+                var tradeGold = ReadInt(previousReceipt?["data"] as JsonObject, "playerGold", -1);
+                if (tradeGold < 0) tradeGold = ReadInt(state["economy"] as JsonObject, "gold", -1);
+                // Item and Amount are two independent lists, so "first item + largest amount" could pair the
+                // grain with a cap computed for a cheaper good and Native then refused the quote. Publish the
+                // one offer whose own cap is the largest, with that same offer's cap as the amount.
+                var best = offers.OrderByDescending(offer => PurchaseCap(offer, tradeGold, maxPurchaseUnits)).First();
+                var bestCap = PurchaseCap(best, tradeGold, maxPurchaseUnits);
+                if (bestCap < 1) return new JsonArray();
+                var itemIds = new JsonArray(JsonValue.Create(ReadString(best, "viewModelItemId")));
+                var amounts = new JsonArray(JsonValue.Create(bestCap));
                 return new JsonArray(new JsonObject
                 {
                     ["action"] = "trade",

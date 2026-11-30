@@ -1,6 +1,13 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.810
+Contract version: 7.811
+
+## Contract 7.811 — 报价用交易屏自己的金币，且商品与数量必须同源
+
+`TestResults/20261130-205906` 里供应每六秒被拒一次，mod 日志给出确切原因：`The Native Trade quote exceeds MainHero's current Gold; the draft was discarded through the Native Trade Cancel inquiry`。两处成因都在报价构造：
+
+1. 可用金币取自 `state.economy.gold`，而集市打开时 Campaign state 的金币是滞后的——交易屏回执自己就带 `playerGold = Hero.MainHero.Gold`。现在优先用回执里的 `playerGold`，取不到才回落到 state。
+2. `ItemViewModelId` 与 `Amount` 是两个独立列表，provider 取“第一个商品 + 最大数量”，而最大数量是按**所有商品**里最大的上限算出来的。于是粮（25/份）可能被配上按便宜货算出的数量，报价自然超过金币。现在只发布**上限最大的那一个报价**（单商品 + 它自己的上限），商品与数量同源。
 
 ## Contract 7.810 — 分派之前先清掉别人留下的原生界面
 
