@@ -1,7 +1,18 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.828
+Contract version: 7.829
 
+## Contract 7.829 — 成长动作不再能冻住整轮
+
+`20261201-025959` 在一场牢狱战斗之后彻底停住：`agent-live-status.json` 永远停在 `phase=issuing one Native action, utc=19:03:07`，进度文件不再增长，而游戏进程仍然活着、`agent-travel-pace|fastForward=true` 还在刷。也就是说 Host 卡在一个永远不回的原生动作上（成长步骤打开背包是最可疑的一处）。
+
+改动（`agenthost/AgentHostEstablishYourClanAutonomyLoop.cs`）：
+- 成长步骤的每次原生调用（`characterDevelopment`、各个 spend/upgrade/背包动作）都挂 25 秒上限，超时记 `hero-growth-native-timeout: <action>` 并继续，不再无限等待；
+- 换装分支在 `encounterActive` / `inquiryOpen` / `captivity.isCaptive` 时直接跳过（`hero-growth-gear-skipped-busy-native-state`）——在遭遇或牢狱界面里开背包不是玩家的动作，而且那里开出的 InventoryState 不会应答。
+
+真机证据：`TestResults/20261201-030535` 起来后供应照常成交（金币 1000→690、食物 13.95 天），并在 19:07:28 正常继续到同伴子流程被土匪打断，没有再出现停在 issuing one Native action 的情况。
+
+未验证：究竟是哪一个原生调用挂住（超时只记录不定位）；本轮没有等到超时触发。
 ## Contract 7.828 — 已结算的确认回执不能冒充「已核对条件」
 
 7.827 让买入真正成交之后，冒出一个新的失败码 `town-trade-native-commit-unverified`：成交发生了，但那一笔回执被判无效。

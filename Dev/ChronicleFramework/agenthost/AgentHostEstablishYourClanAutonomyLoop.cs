@@ -2814,10 +2814,16 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
         JsonObject? before;
         try
         {
-            using var development = await client.ExecuteCampaignActionAsync("characterDevelopment", new JsonObject(), cancellationToken);
+            using var readBudget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            readBudget.CancelAfter(TimeSpan.FromSeconds(HeroGrowthActionTimeoutSeconds));
+            using var development = await client.ExecuteCampaignActionAsync("characterDevelopment", new JsonObject(), readBudget.Token);
             before = JsonNode.Parse(development.RootElement.GetRawText())?.AsObject()?["data"] as JsonObject;
         }
         catch (AgentHostException)
+        {
+            return null;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             return null;
         }
@@ -2914,7 +2920,13 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
             using var beforeGearState = await client.ReadStateAsync(cancellationToken);
             var gearStateRoot = JsonNode.Parse(beforeGearState.RootElement.GetRawText())?.AsObject();
             var gearState = gearStateRoot?["state"] as JsonObject ?? gearStateRoot;
-            var inInventory = ReadString(gearState?["context"] as JsonObject, "gameState") == "InventoryState";
+            var gearContext = gearState?["context"] as JsonObject;
+            // Swapping gear during an encounter or a captive screen is not the player's action, and a Native
+            // Inventory opened there never answers: leave the screen alone and let the next cycle try.
+            if (ReadBoolean(gearContext, "encounterActive") || ReadBoolean(gearContext, "inquiryOpen") ||
+                ReadBoolean(gearContext?["captivity"] as JsonObject, "isCaptive"))
+                throw new AgentHostException("hero-growth-gear-skipped-busy-native-state", "gear changes wait for a free Campaign Map.");
+            var inInventory = ReadString(gearContext, "gameState") == "InventoryState";
             for (var pass = 0; pass < MaxGearEquipsPerGrowth; pass++)
             {
                 if (!inInventory)
@@ -2974,6 +2986,10 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
         };
     }
 
+    // A Native action that never answers would freeze the whole run in "issuing one Native action"
+    // (TestResults/20261201-025959 stalled there after a captivity battle), so every growth call is bounded.
+    private const int HeroGrowthActionTimeoutSeconds = 25;
+
     private static async Task<bool> TryHeroGrowthActionAsync(
         IAgentHostCampaignNativeClient client,
         string action,
@@ -2981,9 +2997,11 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
         CancellationToken cancellationToken,
         Action<string> onRejection)
     {
+        using var bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        bounded.CancelAfter(TimeSpan.FromSeconds(HeroGrowthActionTimeoutSeconds));
         try
         {
-            using var response = await client.ExecuteCampaignActionAsync(action, arguments, cancellationToken);
+            using var response = await client.ExecuteCampaignActionAsync(action, arguments, bounded.Token);
             var receipt = JsonNode.Parse(response.RootElement.GetRawText())?.AsObject() ?? new JsonObject();
             var status = ReadString(receipt, "status");
             if (status == "completed") return true;
@@ -2993,6 +3011,11 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
         catch (AgentHostException exception)
         {
             onRejection(exception.Message);
+            return false;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            onRejection("hero-growth-native-timeout: " + action);
             return false;
         }
     }
