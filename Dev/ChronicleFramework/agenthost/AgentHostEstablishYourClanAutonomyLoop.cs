@@ -1161,6 +1161,41 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                                                    afterProvisionsElement.ValueKind == JsonValueKind.Object
                             ? JsonNode.Parse(afterProvisionsElement.GetRawText())?.AsObject()
                             : null;
+                        // A provisioning slice that stopped inside the market leaves the party in a
+                        // Native screen, and the next objective child then fails with a map it cannot
+                        // reach (TestResults/20261130-161345 died that way). Close the screen here.
+                        for (var repairStep = 0; repairStep < 3 && afterProvisionsState is not null; repairStep++)
+                        {
+                            var repairContext = afterProvisionsState["context"] as JsonObject;
+                            var repairMenuId = ReadString(repairContext, "menuId");
+                            var repairInventoryOpen = afterProvisionsState["inventoryScreen"] is not null;
+                            if (!repairInventoryOpen && string.IsNullOrWhiteSpace(repairMenuId)) break;
+                            var repairAction = repairInventoryOpen
+                                ? new JsonObject { ["action"] = "inventoryDone", ["arguments"] = new JsonObject() }
+                                : new JsonObject
+                                {
+                                    ["action"] = "menuSelect",
+                                    ["arguments"] = new JsonObject { ["menuId"] = repairMenuId, ["optionId"] = "leave" }
+                                };
+                            using var repairResponse = repairInventoryOpen
+                                ? await provisioningActionClient.ExecuteTownTradeActionAsync("inventoryDone", new JsonObject(), elapsed.Token)
+                                : await provisioningActionClient.ExecuteTownTradeActionAsync("menuSelect",
+                                    new JsonObject { ["menuId"] = repairMenuId, ["optionId"] = "leave" }, elapsed.Token);
+                            var repairReceipt = JsonNode.Parse(repairResponse.RootElement.GetRawText())?.AsObject() ?? new JsonObject();
+                            ledger.Trace.Add(new JsonObject
+                            {
+                                ["stage"] = "party-provisioning-screen-closed",
+                                ["nativeAction"] = ReadString(repairAction, "action"),
+                                ["menuId"] = repairMenuId,
+                                ["inventoryScreen"] = repairInventoryOpen,
+                                ["status"] = ReadString(repairReceipt, "status")
+                            });
+                            using var afterRepair = await client.ReadStateAsync(elapsed.Token);
+                            afterProvisionsState = afterRepair.RootElement.TryGetProperty("state", out var afterRepairElement) &&
+                                                   afterRepairElement.ValueKind == JsonValueKind.Object
+                                ? JsonNode.Parse(afterRepairElement.GetRawText())?.AsObject()
+                                : null;
+                        }
                         var afterFood = ReadDouble(afterProvisionsState?["party"] as JsonObject, "food");
                         ledger.Trace.Add(new JsonObject
                         {

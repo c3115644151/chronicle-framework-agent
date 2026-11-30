@@ -14,6 +14,8 @@ Contract version: 7.804
 
 真机（`TestResults/20261130-161345`，确定性 provider）：`partyProvisioning completed one-native-buy-otherinventory-goods-and-gold-inverse-verified`，6 个原生动作 / 13 决策——补给链在真实 EYC 回合里跑通，而不再只是“储备线防崩盘”。
 
+同轮补一个必须的收尾：那条真机收据里，供应子流程停在了集市界面，下一个 objective 子流程随即以 `campaign-map-unavailable`（父级 `recruitment-map-unavailable`）整轮失败。所以供应之后先做**有界屏幕收尾**——只要 `inventoryScreen` 还在就 `inventoryDone`，菜单还开着就 `menuSelect leave`（最多 3 步），trace `party-provisioning-screen-closed`，然后再读状态、再判断食物是否真的上涨（`party-provisioning-food-increased` / `-no-food-progress`）。
+
 未解决：金币来源仍是卖战利品（一次几十到一两百），补给一次就要几十；声望 20/50 仍需要约十余场胜利。四目标一局跑通还差这条经济循环跑得更久。
 
 ## Contract 7.803 — 先吃饭再招人：招募腿的补给储备，以及不再把“被土匪打断”当成整轮失败
