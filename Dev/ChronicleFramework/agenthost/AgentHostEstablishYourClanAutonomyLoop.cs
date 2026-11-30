@@ -1219,6 +1219,9 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                         var provisioningRequest = JsonNode.Parse(request.GetRawText())?.AsObject()
                             ?? throw new AgentHostException("establish-clan-provisioning-request-invalid", "The current EYC run request could not be copied into the provisioning slice.");
                         provisioningRequest["maxPurchaseUnits"] = MaxProvisioningPurchaseUnits;
+                        // Spend at most half the purse on one trip: draining it to the last coin leaves the party
+                        // with nothing for recruits, wages or travel and no way back up (saveauto2 gold 2, food -1.25).
+                        provisioningRequest["maxSpendGold"] = Math.Max(0, (int)Math.Floor(provisioningGold * 0.5));
                         using var provisioningDocument = JsonDocument.Parse(provisioningRequest.ToJsonString());
                         var provisions = await AgentHostTownTradeLoop.RunAsync(
                             provisioningDocument.RootElement, provisioningStateClient, provisioningActionClient, provider, ledger, elapsed.Token);

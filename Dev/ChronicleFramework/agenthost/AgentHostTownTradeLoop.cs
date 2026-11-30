@@ -28,6 +28,10 @@ internal static class AgentHostTownTradeLoop
         var maxDecisions = Math.Clamp(ReadInt(request, "maxDecisions", AgentHostCampaignLoop.MaxCumulativeDecisions), 1, AgentHostCampaignLoop.MaxCumulativeDecisions);
         var maxElapsedSeconds = Math.Clamp(ReadInt(request, "maxElapsedSeconds", 1800), 10, 86400);
         var maxPurchaseUnits = Math.Clamp(ReadInt(request, "maxPurchaseUnits", MaxPurchaseUnitsDefault), 1, MaxPurchaseUnitsCeiling);
+        // A provisioning caller states how much of the purse this trip may spend. Without it the leg buys the
+        // whole affordable stock and leaves the party with two coins and a negative larder
+        // (TestResults/20261130 saveauto2: gold 2, food -1.25), which no later leg can recover from.
+        var maxSpendGold = ReadInt(request, "maxSpendGold", 0);
         using var elapsed = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         elapsed.CancelAfter(TimeSpan.FromSeconds(maxElapsedSeconds));
 
@@ -337,7 +341,7 @@ internal static class AgentHostTownTradeLoop
                     using (var movingFresh = await stateClient.ReadStateAsync(elapsed.Token)) currentNative = ParseObject(movingFresh.RootElement);
                     continue;
                 }
-                var actionCatalog = BuildActionCatalog(state, previousReceipt, safeTowns, moveTargetId, maxPurchaseUnits, allowMapAfterNativeTownLeave);
+                var actionCatalog = BuildActionCatalog(state, previousReceipt, safeTowns, moveTargetId, maxPurchaseUnits, allowMapAfterNativeTownLeave, maxSpendGold);
                 var controls = BuildControlCatalog(state, moveTargetId, moveStartPending);
                 if (actionCatalog.Count == 0 && controls.Count == 0)
                 {
@@ -673,7 +677,8 @@ internal static class AgentHostTownTradeLoop
         JsonArray? safeMarkets,
         string? moveTargetId,
         int maxPurchaseUnits,
-        bool allowMapAfterNativeTownLeave = false)
+        bool allowMapAfterNativeTownLeave = false,
+        int maxSpendGold = 0)
     {
         var context = state["context"] as JsonObject;
         var gameState = ReadString(context, "gameState");
@@ -701,8 +706,9 @@ internal static class AgentHostTownTradeLoop
                 // Item and Amount are two independent lists, so "first item + largest amount" could pair the
                 // grain with a cap computed for a cheaper good and Native then refused the quote. Publish the
                 // one offer whose own cap is the largest, with that same offer's cap as the amount.
-                var best = offers.OrderByDescending(offer => PurchaseCap(offer, tradeGold, maxPurchaseUnits)).First();
-                var bestCap = PurchaseCap(best, tradeGold, maxPurchaseUnits);
+                var spendCeiling = maxSpendGold > 0 ? Math.Min(tradeGold, maxSpendGold) : tradeGold;
+                var best = offers.OrderByDescending(offer => PurchaseCap(offer, spendCeiling, maxPurchaseUnits)).First();
+                var bestCap = PurchaseCap(best, spendCeiling, maxPurchaseUnits);
                 if (bestCap < 1) return new JsonArray();
                 var itemIds = new JsonArray(JsonValue.Create(ReadString(best, "viewModelItemId")));
                 var amounts = new JsonArray(JsonValue.Create(bestCap));
@@ -838,7 +844,11 @@ internal static class AgentHostTownTradeLoop
         // draft over the purse.
         var unitPrice = Math.Max(ReadInt(offer, "inventoryLogicUnitPrice", 0), ReadInt(offer, "nativeItemCost", 0));
         if (stock < 1 || unitPrice <= 0) return 0;
-        var affordable = playerGold / unitPrice - 1;
+        // Keep the slack only when it still leaves a purchase: with a small purse one unit of slack erased the
+        // offer entirely and the provisioning leg ended on town-trade-no-safe-native-action
+        // (TestResults/20261130-223756, gold 75, capped spend 37).
+        var rawAffordable = playerGold / unitPrice;
+        var affordable = rawAffordable >= 2 ? rawAffordable - 1 : rawAffordable;
         var cap = Math.Min(stock, Math.Min(affordable, Math.Clamp(maxPurchaseUnits, 1, MaxPurchaseUnitsCeiling)));
         return cap < 1 ? 0 : cap;
     }

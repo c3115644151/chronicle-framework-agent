@@ -1,6 +1,14 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.812
+Contract version: 7.813
+
+## Contract 7.813 — 供应只花一半钱袋，余量只在还买得起时留
+
+`TestResults/20261130-223756` 把经济链的真相摊开了：供应把最后一枚金币花在粮上后，队伍只剩 75 金、食物 0.2；下一轮供应算出 `75/26 - 1 = 0` 份，直接 `town-trade-no-safe-native-action`，之后再也爬不起来（存档 `saveauto2` 里同类状态是 gold 2、food -1.25 —— 负库存）。
+
+两处改动：
+1. 父级供应请求新增 `maxSpendGold = floor(gold * 0.5)`（`agenthost/AgentHostEstablishYourClanAutonomyLoop.cs`），一次买粮最多花一半，留出募兵、工资与赶路的钱。
+2. `PurchaseCap` 的“留一个单位余量”改为**只在还买得起时**生效（`rawAffordable >= 2 ? rawAffordable - 1 : rawAffordable`，`agenthost/AgentHostTownTradeLoop.cs`），否则小额钱包会被余量直接算成 0 份。
 
 ## Contract 7.812 — 报价留一个单位的余量
 
