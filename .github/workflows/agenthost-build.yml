@@ -16,3 +16,12 @@ jobs:
           dotnet-version: '8.0.x'
       - name: Build the agent host
         run: dotnet build Dev/ChronicleFramework/agenthost/ChronicleAgentHost.csproj -c Release --nologo
+      # The judging instrument has to be green in CI, not just on the machine where it was written:
+      # the whole self-test suite drifted red for several rounds because nothing ran it here.
+      - name: Run the agent host contract self-test
+        run: |
+          $dll = Get-ChildItem Dev/ChronicleFramework/agenthost/bin/Release -Recurse -Filter ChronicleAgentHost.dll | Select-Object -First 1
+          dotnet $dll.FullName --provider-self-test > self-test.json
+          Get-Content self-test.json -Tail 1
+          if (Select-String -Path self-test.json -Pattern '"status":"failed"' -Quiet) { throw 'The agent host contract self-test reported a failure.' }
+        shell: pwsh

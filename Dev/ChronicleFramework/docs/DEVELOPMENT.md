@@ -1,6 +1,6 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.845
+Contract version: 7.846
 
 ## Contract 7.845 — 判据自测红着没人看，修好五处漂移
 
@@ -12,7 +12,11 @@ Contract version: 7.845
 - 追击自测夹具与假 Native 回包缺 `healthyMemberCount`，判据恒判"不可打"，于是"查询后应可追击"的断言永远不成立。
 - 自测补了成对断言：强队可追击、弱队不得出现追击。
 
-结论：`--provider-self-test` 现绿（486 个场景，退出码 0）；同时把 CI 缺口记在这里——判据自测没有进 CI，绿不绿只能靠本地跑。
+结论：`--provider-self-test` 现绿（486 个场景，退出码 0）。
+
+## Contract 7.846 — 判据自测进 CI
+
+`.github/workflows/agenthost-build.yml` 在构建之后新增一步：跑 `ChronicleAgentHost.dll --provider-self-test`，把输出存成 `self-test.json`，出现 `"status":"failed"` 或非零退出码即失败。此前该套件只在本地手动跑，所以它红了多轮都没人知道（7.845）。
 
 ## Contract 7.844 — 竞技场入口在城镇菜单里，缺的是一条桥（实测）
 
