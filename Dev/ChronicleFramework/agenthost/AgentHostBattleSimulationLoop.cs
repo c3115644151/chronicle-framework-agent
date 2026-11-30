@@ -15,15 +15,17 @@ internal static class AgentHostBattleSimulationLoop
     // One renown point needs roughly one bandit fight, so the route has to survive several
     // travel legs; the cap only stops a route that never finds contact at all.
     private const int MaxHuntTravelLegs = 24;
-    // Fight only what the party can plausibly beat; the ratio is deliberately generous because outnumbering
-    // the enemy is what makes a victory, and a victory is what earns the experience.
-    private const int MaxBanditStrengthRatio = 2;
+    // A ratio of two let a ten-man party charge twenty looters and get wiped, which cost nine recruits and the
+    // whole purse (TestResults/20261201-032432). Only fight when the party clearly outnumbers the target.
+    private const int BanditFightAdvantageNumerator = 4;
+    private const int BanditFightAdvantageDenominator = 3;
 
     private static bool IsWinnableBanditTarget(JsonObject target, int ownHealthy)
     {
         var enemyHealthy = ReadInt(target, "healthyMemberCount", -1);
         if (enemyHealthy < 0) return false;
-        return enemyHealthy <= Math.Max(ownHealthy, 1) * MaxBanditStrengthRatio;
+        return (long)Math.Max(ownHealthy, 0) * BanditFightAdvantageDenominator >=
+            (long)Math.Max(enemyHealthy, 1) * BanditFightAdvantageNumerator;
     }
     private const double MinimumHuntTravelDistance = 3d;
     private const double MinimumFarHuntDistance = 30d;

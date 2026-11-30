@@ -1,7 +1,14 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.831
+Contract version: 7.832
 
+## Contract 7.832 — 一次团灭换来的教训：只打明显占优的仗
+
+`20261201-032432` 的完整轨迹：供给成交 → 募兵到 10 人 → `incidentBanditPursuitSimulation completed battle-and-captivity-resolved-and-verified` → **队伍只剩 1 人**（9 名新兵全灭），金币 10、食物 7.95 天。此前 `MaxBanditStrengthRatio = 2` 允许十人队去冲二十人的匪帮。
+
+修法：判据换成明确的兵力优势——`IsWinnableBanditTarget` 要求 `ownHealthy * 3 >= enemyHealthy * 4`，即只有当我方健康人数达到对方 4/3 以上才把 `pursue` 放进目录（常量 `BanditFightAdvantageNumerator/Denominator`）。
+
+真机状态（`TestResults/20261201-032909`，改动后的跑动）：供给成交、食物 13.95 天、队伍 10 人，尚未发生战斗，因此**优势判据还没有被实战触发**。
 ## Contract 7.831 — 供给阈值必须高于招募门槛，否则队伍饿着长不大
 
 `20261201-031552` 暴露的死锁：食物 7.95 天 → `recruitment-food-floor-kept-for-provisions` 每轮拦下募兵；而供给只在食物 < 5 天才启动（`MinimumPartyFoodDays = 5`），于是既不能募兵也不去补粮，队伍永远停在 1 人。两个阈值互相看不见对方。
