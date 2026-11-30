@@ -2011,9 +2011,22 @@ internal static class AgentHostBattleSimulationLoop
             throw new AgentHostException("battle-loop-self-test-renown-far-settlement-selection", "The wide settlement list must supply the nearest settlement beyond the seeing range, skip hostile towns and the town just left, and fall back to the farthest eligible row instead of the gate the party is standing on.");
         results.Add(new { scenario = "battle-loop-falls-back-to-the-wide-settlement-list-when-the-seeing-range-holds-only-the-town-just-left", passed = true });
         results.Add(new { scenario = "battle-loop-travels-to-unsearched-settlements-when-no-hostile-bandit-is-in-native-visual-range", passed = true });
-        var pursue = BuildActionCatalog(mapState, candidates, null, false, true, huntSettlementId: "town_hunt_a");
+        // Pursuit is offered only for a visible bandit the party can actually beat, so the fixture carries
+        // the Native healthy count the gate reads, and a party that cannot win must offer nothing at all.
+        var winnableCandidates = new JsonArray(new JsonObject
+        {
+            ["id"] = "bandit-1", ["type"] = "bandit", ["hostile"] = true, ["members"] = 9, ["healthyMemberCount"] = 9
+        });
+        var pursueState = (JsonObject)mapState.DeepClone();
+        pursueState["party"] = new JsonObject { ["members"] = 15, ["healthy"] = 15, ["wounded"] = 0, ["prisoners"] = 0 };
+        var pursue = BuildActionCatalog(pursueState, winnableCandidates, null, false, true, huntSettlementId: "town_hunt_a");
         if (pursue.Count != 1 || ReadString(pursue[0] as JsonObject, "action") != "pursue")
-            throw new AgentHostException("battle-loop-self-test-pursue-missing", "Pursuit must only be available after a Native bandit target observation.");
+            throw new AgentHostException("battle-loop-self-test-pursue-missing", "Pursuit must only be available after a Native bandit target observation the party can win.");
+        var tooWeakState = (JsonObject)mapState.DeepClone();
+        tooWeakState["party"] = new JsonObject { ["members"] = 4, ["healthy"] = 4, ["wounded"] = 0, ["prisoners"] = 0 };
+        if (BuildActionCatalog(tooWeakState, winnableCandidates, null, false, true, huntSettlementId: "town_hunt_a")
+                .OfType<JsonObject>().Any(candidate => ReadString(candidate, "action") == "pursue"))
+            throw new AgentHostException("battle-loop-self-test-pursue-not-gated-by-strength", "A party that cannot win the visible bandit fight must not be offered pursuit.");
         var deferredMapState = (JsonObject)mapState.DeepClone();
         deferredMapState["party"] = new JsonObject { ["members"] = 4, ["healthy"] = 4, ["wounded"] = 0, ["prisoners"] = 0 };
         var deferredCandidate = new JsonArray(new JsonObject { ["id"] = "bandit-1", ["type"] = "bandit", ["hostile"] = true, ["members"] = 9 });
@@ -3444,7 +3457,7 @@ internal static class AgentHostBattleSimulationLoop
                     ["itemCount"] = 12
                 };
             if (_visibleHostileAtStart && _stage == 0)
-                state["nearbyParties"] = new JsonArray(new JsonObject { ["id"] = "bandit-1", ["name"] = "Bandit Party", ["type"] = "bandit", ["distance"] = 2.0, ["hostile"] = true });
+                state["nearbyParties"] = new JsonArray(new JsonObject { ["id"] = "bandit-1", ["name"] = "Bandit Party", ["type"] = "bandit", ["distance"] = 2.0, ["hostile"] = true, ["healthyMemberCount"] = 12 });
             if (_mapConversationAtStart && !_mapConversationContinued && _stage == 0)
                 state["context"]!["conversation"] = new JsonObject
                 {
@@ -3777,7 +3790,7 @@ internal static class AgentHostBattleSimulationLoop
             if (action == "mapPartyTargets")
             {
                 Actions.Add("mapPartyTargets");
-                return Task.FromResult(JsonDocument.Parse("{\"processId\":321,\"status\":\"completed\",\"action\":\"mapPartyTargets\",\"data\":{\"mapPartyTargets\":[{\"id\":\"bandit-1\",\"name\":\"looters\",\"type\":\"bandit\",\"distance\":0.5,\"hostile\":true,\"members\":12}]}}"));
+                return Task.FromResult(JsonDocument.Parse("{\"processId\":321,\"status\":\"completed\",\"action\":\"mapPartyTargets\",\"data\":{\"mapPartyTargets\":[{\"id\":\"bandit-1\",\"name\":\"looters\",\"type\":\"bandit\",\"distance\":0.5,\"hostile\":true,\"members\":12,\"healthyMemberCount\":12}]}}"));
             }
             if (action == "menuSelect" && _stage == 0 && ReadString(arguments, "optionId") == "attack")
             {

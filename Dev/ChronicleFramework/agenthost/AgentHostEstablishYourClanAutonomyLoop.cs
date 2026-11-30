@@ -27,6 +27,11 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
     // would spend its life one market short of being allowed to grow.
     internal const double ProvisioningTargetDays = 12d;
     internal const int MaxProvisioningAttempts = 6;
+    internal const int MaxArenaEntryAttempts = 2;
+    // Entrance is free but the walk costs days; enter only while the party is still too poor to equip a
+    // full roster, not on every town visit.
+    internal const double ArenaIncomeGoldGap = 250;
+    internal const int ArenaMissionEntryTimeoutSeconds = 45;
     // Provisions may never take the purse below this: without coin the party cannot recruit, travel or trade,
     // so emptying it to buy grain ends the run instead of feeding it (TestResults/20261130-234317).
     private const int MinimumGoldSurvivalFloor = 40;
@@ -767,6 +772,7 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
         var banditDisengageAttempts = 0;
         var abandonedBanditIds = new HashSet<string>(StringComparer.Ordinal);
         string? lastTownMenuSignature = null;
+        var arenaEntryAttempts = 0;
         var checkpointClient = client as IAgentHostCampaignCheckpointNativeClient;
         JsonObject? campaignCheckpoint = null;
         var objectiveAttemptMemory = AgentHostEycObjectiveAttemptMemory.Empty();
@@ -1240,6 +1246,80 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                             ["gameState"] = strayGameState,
                             ["menuId"] = strayMenuId,
                             ["replayedChildActions"] = false
+                        });
+                        continue;
+                    }
+                }
+                // Gold is the gate on every remaining EYC objective, and the only repeatable income the party
+                // has is a fight it may lose. The Town menu offers an Arena; pressing it is the one step nobody
+                // took (contract 7.844), and the existing tournament profile takes over from there.
+                if (arenaEntryAttempts < MaxArenaEntryAttempts &&
+                    client is IAgentHostCampaignNativeClient arenaStateClient &&
+                    client is IAgentHostArenaEntryNativeClient arenaEntryClient &&
+                    client is IAgentHostTournamentNativeClient arenaTournamentClient)
+                {
+                    var arenaState = current.RootElement.TryGetProperty("state", out var arenaStateElement) &&
+                                     arenaStateElement.ValueKind == JsonValueKind.Object
+                        ? JsonNode.Parse(arenaStateElement.GetRawText())?.AsObject() ?? new JsonObject()
+                        : new JsonObject();
+                    var arenaContext = arenaState["context"] as JsonObject;
+                    var arenaGold = ReadDouble(arenaState["economy"] as JsonObject, "gold");
+                    var arenaMembers = ReadInt(arenaState["party"] as JsonObject, "members", -1);
+                    var arenaOptions = (arenaState["availableMenuOptions"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
+                        .Select(option => ReadString(option, "id"))
+                        .Where(id => !string.IsNullOrWhiteSpace(id))
+                        .Select(id => id!)
+                        .ToArray();
+                    if (ReadString(arenaContext, "menuId") == "town" && arenaOptions.Contains("town_arena") &&
+                        !ReadBoolean(arenaContext, "encounterActive") && !ReadBoolean(arenaContext, "inquiryOpen") &&
+                        !ReadBoolean(arenaContext, "escapeMenuOpen") && !IsPlayerCaptive(current.RootElement) &&
+                        double.IsFinite(arenaGold) && arenaGold < ArenaIncomeGoldGap && arenaMembers >= 1)
+                    {
+                        arenaEntryAttempts++;
+                        ledger.Trace.Add(new JsonObject
+                        {
+                            ["stage"] = "arena-entry-menu-select",
+                            ["settlementId"] = ReadString(arenaState["location"] as JsonObject, "currentSettlementId"),
+                            ["gold"] = arenaGold,
+                            ["members"] = arenaMembers,
+                            ["attempt"] = arenaEntryAttempts
+                        });
+                        using var arenaEntryReceipt = await arenaEntryClient.ExecuteArenaEntryActionAsync("menuSelect",
+                            new JsonObject { ["MenuId"] = "town", ["OptionId"] = "town_arena" }, elapsed.Token);
+                        JsonObject? arenaNative = null;
+                        var arenaEntryDeadline = DateTime.UtcNow.AddSeconds(ArenaMissionEntryTimeoutSeconds);
+                        while (DateTime.UtcNow < arenaEntryDeadline)
+                        {
+                            using var arenaObservation = await arenaStateClient.ReadStateAsync(elapsed.Token);
+                            var arenaObserved = arenaObservation.RootElement.TryGetProperty("state", out var arenaObservedElement) &&
+                                                arenaObservedElement.ValueKind == JsonValueKind.Object
+                                ? JsonNode.Parse(arenaObservedElement.GetRawText())?.AsObject()
+                                : null;
+                            var arenaObservedContext = arenaObserved?["context"] as JsonObject;
+                            if (ReadString(arenaObservedContext, "gameState") == "MissionState" &&
+                                ReadBoolean(arenaObservedContext?["tournament"] as JsonObject, "available") == true)
+                            {
+                                arenaNative = arenaObserved;
+                                break;
+                            }
+                            await Task.Delay(1000, elapsed.Token);
+                        }
+                        if (arenaNative is null)
+                        {
+                            ledger.Trace.Add(new JsonObject { ["stage"] = "arena-entry-no-tournament-visible" });
+                            continue;
+                        }
+                        var arenaRunRequest = JsonNode.Parse(request.GetRawText())?.AsObject() ?? new JsonObject();
+                        var arenaRun = await AgentHostTournamentLoop.RunAsync(
+                            JsonSerializer.SerializeToElement(arenaRunRequest), arenaStateClient, arenaTournamentClient, provider, ledger, elapsed.Token);
+                        ledger.AdoptDelegated(arenaRun);
+                        nativeActions += ReadInt(arenaRun, "actionsExecuted", 0);
+                        objectiveRuns.Add(new JsonObject
+                        {
+                            ["objectiveId"] = "arenaIncome",
+                            ["status"] = ReadString(arenaRun, "status"),
+                            ["termination"] = arenaRun["termination"]?.DeepClone(),
+                            ["actionsExecuted"] = ReadInt(arenaRun, "actionsExecuted", 0)
                         });
                         continue;
                     }
@@ -3101,12 +3181,11 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
             "training-issue-no-current-native-action" or "training-issue-battle-subflow-failed" or "training-issue-action-rejection-limit" or
             "training-issue-direct-offer-unavailable" or "training-issue-direct-offer-rejected" or "gold-sale-budget-exhausted-safe-map-recovered";
         if (objectiveId == "renown") return termination is "provider-failure-returned-to-map" or "no-safe-action" or "native-encounter-left-no-battle" or "hunt-blocked-by-stronger-bandit";
-        if (objectiveId == "partySize") return termination is "hunt-blocked-by-stronger-bandit";
         if (objectiveId is "partySize" or "companions")
             // A bandit that interrupted travel, plus the pursuit/disengage attempt that followed, leaves the
             // route blocked for now but the goal reachable: block this leg and let the planner pick another
             // instead of failing the whole EYC run (TestResults/20261130-151949 died exactly here).
-            return termination is "native-journal-refresh-pending" or "native-tavern-entry-transition-not-observed" or "recruitment-route-unavailable" or "companion-route-unavailable" or "companion-model-stopped" or "recruitment-model-stopped" or "recruitment-model-stopped-with-safe-actions" or "party-capacity-blocked-until-renown" or "recruitment-gold-reserve-kept-for-provisions" or "recruitment-food-floor-kept-for-provisions" or "native-visible-hostile-bandit-interrupted-settlement-move" or "provider-failure-returned-to-map" or "companion-provider-failure-returned-to-map";
+            return termination is "native-journal-refresh-pending" or "native-tavern-entry-transition-not-observed" or "recruitment-route-unavailable" or "companion-route-unavailable" or "companion-model-stopped" or "recruitment-model-stopped" or "recruitment-model-stopped-with-safe-actions" or "party-capacity-blocked-until-renown" or "recruitment-gold-reserve-kept-for-provisions" or "recruitment-food-floor-kept-for-provisions" or "hunt-blocked-by-stronger-bandit" or "native-visible-hostile-bandit-interrupted-settlement-move" or "provider-failure-returned-to-map" or "companion-provider-failure-returned-to-map";
         return false;
     }
 

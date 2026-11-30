@@ -194,6 +194,12 @@ internal sealed class NativeMailboxClient : IAgentHostVillageToolsQuestNativeCli
         return SendAsync(action, arguments, acceptedResponseExpected: false, cancellationToken);
     }
 
+    public Task<JsonDocument> ExecuteArenaEntryActionAsync(string action, JsonObject arguments, CancellationToken cancellationToken)
+    {
+        ValidateArenaEntryAction(action, arguments);
+        return SendAsync(action, arguments, acceptedResponseExpected: false, cancellationToken);
+    }
+
     public Task<JsonDocument> ExecuteRecruitmentActionAsync(string action, JsonObject arguments, CancellationToken cancellationToken)
     {
         ValidateRecruitmentAction(action, arguments);
@@ -391,6 +397,38 @@ internal sealed class NativeMailboxClient : IAgentHostVillageToolsQuestNativeCli
             catch (AgentHostException exception) when (exception.Code == "native-action-not-in-town-trade-scope") { }
         }
         return [new { scenario = "native-town-trade-mailbox-allows-only-buy-quotes-and-bounded-market-navigation", validCases = validCases.Length, invalidCases = invalidCases.Length, passed = true }];
+    }
+
+    internal static void ValidateArenaEntryAction(string action, JsonObject arguments)
+    {
+        if (action != "menuSelect" || arguments.Count != 2 ||
+            arguments["MenuId"]?.ToString() != "town" || arguments["OptionId"]?.ToString() != "town_arena")
+            throw new AgentHostException("native-action-not-in-arena-entry-scope", "The Arena entry adapter accepts only the original town menu option that opens an Arena Mission, with no other menu, market, clock or combat verb.");
+    }
+
+    internal static IReadOnlyList<object> RunArenaEntryActionContractSelfTests()
+    {
+        ValidateArenaEntryAction("menuSelect", new JsonObject { ["MenuId"] = "town", ["OptionId"] = "town_arena" });
+        var invalid = new (string Action, string Json)[]
+        {
+            ("menuSelect", "{\"menuId\":\"town\",\"optionId\":\"town_arena\"}"),
+            ("menuSelect", "{\"MenuId\":\"town\",\"OptionId\":\"trade\"}"),
+            ("tournamentJoin", "{}"),
+            ("move", "{\"settlementId\":\"arena-town\"}"),
+            ("pause", "{}")
+        };
+        foreach (var (action, json) in invalid)
+        {
+            try
+            {
+                ValidateArenaEntryAction(action, JsonNode.Parse(json)?.AsObject() ?? new JsonObject());
+                throw new AgentHostException("native-arena-entry-self-test-unexpected-accept", "The Arena entry adapter accepted a verb outside its single original menu option.");
+            }
+            catch (AgentHostException exception) when (exception.Code == "native-action-not-in-arena-entry-scope")
+            {
+            }
+        }
+        return new object[] { "arena-entry: 1 accepted, 5 rejected" };
     }
 
     private static readonly HashSet<string> TournamentSliceActions = new(StringComparer.Ordinal)

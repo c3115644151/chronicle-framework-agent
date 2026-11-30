@@ -99,6 +99,15 @@ internal interface IAgentHostTournamentNativeClient : IAgentHostCampaignNativeCl
     Task<JsonDocument> ExecuteTournamentActionAsync(string action, JsonObject arguments, CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// The Town menu is the only door into an Arena Mission, and the tournament profile refuses every
+/// state that is not already inside one, so something has to press that one original menu option.
+/// </summary>
+internal interface IAgentHostArenaEntryNativeClient : IAgentHostCampaignNativeClient
+{
+    Task<JsonDocument> ExecuteArenaEntryActionAsync(string action, JsonObject arguments, CancellationToken cancellationToken);
+}
+
 internal interface IAgentHostRecruitmentNativeClient : IAgentHostCampaignNativeClient
 {
     Task<JsonDocument> ExecuteRecruitmentActionAsync(string action, JsonObject arguments, CancellationToken cancellationToken);

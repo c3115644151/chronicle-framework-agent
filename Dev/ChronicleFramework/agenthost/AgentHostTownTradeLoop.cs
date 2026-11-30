@@ -781,8 +781,12 @@ internal static class AgentHostTownTradeLoop
                 var best = offers.OrderByDescending(offer => PurchaseCap(offer, spendCeiling, maxPurchaseUnits)).First();
                 var bestCap = PurchaseCap(best, spendCeiling, maxPurchaseUnits);
                 if (bestCap < 1) return new JsonArray();
+                // One item keeps the pairing unambiguous, but the amount still offers the cheap one-unit probe
+                // next to the full cap so a provider can buy a single unit instead of the whole affordable stack.
                 var itemIds = new JsonArray(JsonValue.Create(ReadString(best, "viewModelItemId")));
-                var amounts = new JsonArray(JsonValue.Create(bestCap));
+                var amounts = bestCap > 1
+                    ? new JsonArray(JsonValue.Create(1), JsonValue.Create(bestCap))
+                    : new JsonArray(JsonValue.Create(bestCap));
                 return new JsonArray(new JsonObject
                 {
                     ["action"] = "trade",
@@ -915,11 +919,10 @@ internal static class AgentHostTownTradeLoop
         // draft over the purse.
         var unitPrice = Math.Max(ReadInt(offer, "inventoryLogicUnitPrice", 0), ReadInt(offer, "nativeItemCost", 0));
         if (stock < 1 || unitPrice <= 0) return 0;
-        // Keep the slack only when it still leaves a purchase: with a small purse one unit of slack erased the
-        // offer entirely and the provisioning leg ended on town-trade-no-safe-native-action
-        // (TestResults/20261130-223756, gold 75, capped spend 37).
-        var rawAffordable = playerGold / unitPrice;
-        var affordable = rawAffordable >= 2 ? rawAffordable - 1 : rawAffordable;
+        // The purse check is exact: the unit price is already the larger of the two published numbers, so
+        // flooring is what keeps the draft inside the purse. Subtracting a further whole unit only hid
+        // capacity (41 Gold at 20 each could not buy the two units it can pay for).
+        var affordable = playerGold / unitPrice;
         var cap = Math.Min(stock, Math.Min(affordable, Math.Clamp(maxPurchaseUnits, 1, MaxPurchaseUnitsCeiling)));
         return cap < 1 ? 0 : cap;
     }
