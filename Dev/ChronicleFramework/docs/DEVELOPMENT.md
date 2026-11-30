@@ -1,6 +1,14 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.822
+Contract version: 7.823
+
+## Contract 7.823 — 别拿 UI 分类去比装备槽类型
+
+7.822 的两个"类型"根本不是一个枚举：`rightItems[].itemType` 是 `SPItemVM.ItemType`（界面分类），`equipmentSlots[].itemTypeValue` 是 `ItemObject.ItemTypeEnum`。所以`盾 t8`、`靴子 t16`、`帽子 t24` 永远不会等于背包里的 `ui t7 / t6 / t5`，换装分支在代码层面恒为"没有可换"。
+
+修法：`AppendItem` 同时发布 `itemObjectTypeValue`（`Item.Type` 的枚举值），Host 改用 `itemObjectTypeValue == itemTypeValue` 比较。真机 `probe-gear.ps1`（saveauto3）确认槽位一侧输出 `t8/t2/t4/t15/t16/t24/t1/t25`（盾、单手剑、长矛、皮甲、靴、兜帽、马、挽具），背包一侧在本次读数为空。
+
+未验证：真正提交一次换装。当前手上没有"背包里存在更好且同 ItemObject 类型"的存档；下一步要靠城镇市场买装备再回背包触发。
 
 ## Contract 7.822 — 装备换新：原生价值可比、Host 会自己换
 

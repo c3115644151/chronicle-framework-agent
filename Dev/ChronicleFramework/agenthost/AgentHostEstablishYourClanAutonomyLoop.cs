@@ -2931,7 +2931,7 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                 var best = (gearData?["equipmentSlots"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
                     .Where(slot => ReadInt(slot, "itemTypeValue", -1) >= 0)
                     .SelectMany(slot => candidates
-                        .Where(item => ReadInt(item, "itemType", -1) == ReadInt(slot, "itemTypeValue", -2) &&
+                        .Where(item => ReadInt(item, "itemObjectTypeValue", -1) == ReadInt(slot, "itemTypeValue", -2) &&
                                        ReadInt(item, "itemValue", 0) > ReadInt(slot, "itemValue", 0))
                         .Select(item => new { Slot = slot, Item = item }))
                     .OrderByDescending(pair => ReadInt(pair.Item, "itemValue", 0) - ReadInt(pair.Slot, "itemValue", 0))

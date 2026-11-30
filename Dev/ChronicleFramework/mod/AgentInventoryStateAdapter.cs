@@ -414,6 +414,9 @@ internal static class ChronicleInventoryStateAdapter
         // Gold value is the only comparison Native offers between two pieces of gear; without it the Host
         // cannot tell "better armour" from "the same armour with a longer name".
         json.Append(",\"itemValue\":").Append(item.ItemRosterElement.EquipmentElement.Item?.Value ?? 0);
+        // SPItemVM.ItemType is the UI category, not ItemObject.ItemTypeEnum: publishing both keeps the Host
+        // from comparing a UI bucket against an equipment slot type and concluding nothing ever fits.
+        json.Append(",\"itemObjectTypeValue\":").Append(item.ItemRosterElement.EquipmentElement.Item == null ? -1 : (int)item.ItemRosterElement.EquipmentElement.Item.Type);
         json.Append('}');
     }
 
