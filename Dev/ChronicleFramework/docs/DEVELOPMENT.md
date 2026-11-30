@@ -1,6 +1,18 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.804
+Contract version: 7.805
+
+## Contract 7.805 — 不选一条算错的腿：容量已满且声望不够时，PartySize 排在后面
+
+EYC 的目标集合里 PartySize 目标是 25，而 Native 容量 `sizeLimit` 在开局是 20；要突破 20 必须升到 clanTier 1，而 tier 1 要 **50 点声望**（夹具当时声望 20）。也就是说：**在声望到 50 之前，PartySize 这条腿根本不可能完成**。确定性 provider 的“最小缺口优先”策略偏偏会先挑它（缺口 5，比声望的 30 号），于是把预算填进一堵墙：`TestResults/20261130-161944` 用掉 400 决策、416 动作，最后以 `companion-decision-budget-exhausted` 结束，声望只到 20 出头。
+
+改动（`harness/Test-AgentDeterministicProvider.ps1`）：planner 在选择目标前先读 `state.party.members` / `state.party.sizeLimit` / `state.economy.renown` / `state.identity.nextTierRequiredRenown`；当 `members >= sizeLimit && renown < nextTierRequiredRenown` 时把 `partySize` 从候选中剔除（`$partySizeUnreachable`），让最小缺口策略在真正能推进的腿上做选择。新增自测 `objective-planner-skips-party-size-capped-by-clan-tier`（20/20、20 声望、tier 门槛 50 → 必须选 `renown`）。
+
+这是确定性 baseline 的策略，不是产品语义：真实模型看到同样的状态也会被告知“这条腿现在推进不了”，而 Host 侧的门禁（`party-capacity-blocked-until-renown`）仍然保持原样。
+
+真机（`TestResults/20261130-163029`）：开局先在集市买粮（`partyProvisioning completed`），随后 `companions` 完成、`partySize` 被补给储备挡下，规划器当场改选 `renown`，并打出 `incidentBanditPursuitSimulation completed battle-and-captivity-resolved-and-verified`（声望 20 → 22.326）。
+
+未解决：一局里声望仍只涨个位数；要凑到 50 需要这条“买粮—打一场—卖战利品”的循环稳定重复十余次。
 
 ## Contract 7.804 — 供给：队伍在集市买粮，而不是饿到掉人
 

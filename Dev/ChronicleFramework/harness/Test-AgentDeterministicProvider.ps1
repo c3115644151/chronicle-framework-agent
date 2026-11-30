@@ -220,12 +220,25 @@ function Get-GoalControlSlug([string]$control) {
         # Cheapest unmet objective first: the stub has no judgement of its own, so it finishes the leg with the
         # smallest remaining gap instead of grinding one leg until the decision budget ends. This exercises all
         # four EYC legs in a bounded run instead of spending every decision on the gold grind (contract 7.782).
+        $stateNode = Get-Arg $obs 'state'
+        $partyNode = Get-Arg $stateNode 'party'
+        $identityNode = Get-Arg $stateNode 'identity'
+        $economyNode = Get-Arg $stateNode 'economy'
+        $membersNow = [double](Get-Arg $partyNode 'members')
+        $capacityNow = [double](Get-Arg $partyNode 'sizeLimit')
+        $renownNow = [double](Get-Arg $economyNode 'renown')
+        $nextTierRenown = [double](Get-Arg $identityNode 'nextTierRequiredRenown')
+        # A PartySize target above Native capacity cannot be reached until the clan tier rises, and the
+        # tier needs exactly the Renown this run is short of. Choosing that leg first spends the whole
+        # budget against a wall (contract 7.805).
+        $partySizeUnreachable = $capacityNow -gt 0 -and $membersNow -ge $capacityNow -and $nextTierRenown -gt 0 -and $renownNow -lt $nextTierRenown
         $bestGap = $null
         foreach ($v in $values) {
             $node = Get-Arg $snap ([string]$v)
             if ($null -eq $node -or (Get-Arg $node 'met') -eq $true) { continue }
             $target = [double](Get-Arg $node 'target')
             $current = [double](Get-Arg $node 'current')
+            if ($v -ceq 'partySize' -and $partySizeUnreachable) { continue }
             $gap = $target - $current
             if ($null -eq $bestGap -or $gap -lt $bestGap) { $bestGap = $gap; $pick = [string]$v }
         }
@@ -279,6 +292,9 @@ if ($SelfTest) {
     }
     T 'goal-classification' '{"allowedActions":[],"allowedControls":["supportedEstablishYourClanGoal","unsupportedGoal"],"goalScopeClassificationRequired":true,"observation":{}}' {
         param($d) $d.control -ceq 'supportedEstablishYourClanGoal'
+    }
+    T 'objective-planner-skips-party-size-capped-by-clan-tier' '{"allowedActions":[{"action":"selectEstablishYourClanObjective","arguments":["ObjectiveId"],"argumentValues":{"ObjectiveId":["gold","partySize","renown","companions"]}}],"allowedControls":[],"observation":{"state":{"party":{"members":20,"sizeLimit":20},"identity":{"nextTierRequiredRenown":50},"economy":{"renown":20,"gold":120},"objectiveSnapshot":{"gold":{"met":false,"current":120,"target":2000},"partySize":{"met":false,"current":20,"target":25},"renown":{"met":false,"current":20,"target":50},"companions":{"met":true}}}}}' {
+        param($d) $d.action -ceq 'selectEstablishYourClanObjective' -and $d.arguments.ObjectiveId -ceq 'renown'
     }
     T 'objective-planner-skips-met-goal' '{"allowedActions":[{"action":"selectEstablishYourClanObjective","arguments":["ObjectiveId"],"argumentValues":{"ObjectiveId":["gold","partySize","renown","companions"]}}],"allowedControls":[],"observation":{"state":{"objectiveSnapshot":{"gold":{"met":true},"partySize":{"met":false},"renown":{"met":false},"companions":{"met":true}}}}}' {
         param($d) $d.action -ceq 'selectEstablishYourClanObjective' -and $d.arguments.ObjectiveId -ceq 'partySize'
