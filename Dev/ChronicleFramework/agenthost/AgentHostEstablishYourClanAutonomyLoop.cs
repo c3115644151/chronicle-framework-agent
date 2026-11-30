@@ -10,7 +10,9 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
     private const string QuestId = "rebuild_player_clan_storymode_quest";
     // A pursuit that answers nothing must not be able to sit on the whole run: the last hang spent
     // three and a half hours inside one decision while the child reported no Native action at all.
-    private static readonly TimeSpan MaxVisibleBanditPursuitWallClock = TimeSpan.FromMinutes(4);
+    // A pursuit that cannot finish inside four minutes is a pursuit that never reaches the fight; the child
+    // then reports host-stop-requested and the same bandit blocks the next plan (TestResults/20261201-034944).
+    private static readonly TimeSpan MaxVisibleBanditPursuitWallClock = TimeSpan.FromMinutes(8);
     internal static readonly HashSet<string> InitiallyIntegratedObjectives = new(StringComparer.Ordinal) { "gold", "partySize", "renown", "companions" };
     // Food is measured in days of rations. Below three days the party starts shedding members, and a
     // party that starves cannot win the fights Renown needs; 60 Gold buys a market stack, 20 units.
@@ -763,6 +765,7 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
         var nativeActions = 0;
         var banditPursuitSimulationCount = 0;
         var banditDisengageAttempts = 0;
+        var abandonedBanditIds = new HashSet<string>(StringComparer.Ordinal);
         var checkpointClient = client as IAgentHostCampaignCheckpointNativeClient;
         JsonObject? campaignCheckpoint = null;
         var objectiveAttemptMemory = AgentHostEycObjectiveAttemptMemory.Empty();
@@ -2070,7 +2073,7 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                     if (string.Equals(childFailureCode, AgentHostNativeMapMovementMonitor.FailureCode, StringComparison.Ordinal) &&
                         banditPursuitSimulationCount < MaxBanditPursuitSimulations &&
                         ledger.Decisions < maxDecisions &&
-                        HasVisibleHostileBandit(failedState.RootElement) &&
+                        HasPursuableVisibleHostileBandit(failedState.RootElement, abandonedBanditIds) &&
                         client is IAgentHostBattleSimulationNativeClient pursuitBattleClient)
                     {
                         banditPursuitSimulationCount++;
@@ -2125,11 +2128,15 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                             ["pursuitClockCancelled"] = pursuitClock.IsCancellationRequested,
                             ["parentClockCancelled"] = elapsed.Token.IsCancellationRequested
                         });
+                        if (!pursuitCompleted && FirstVisibleHostileBanditId(failedState.RootElement) is string abandonedBanditId)
+                            abandonedBanditIds.Add(abandonedBanditId);
                         ledger.Trace.Add(new JsonObject
                         {
                             ["stage"] = pursuitCompleted ? "objective-replanned-after-visible-bandit-pursuit" : "visible-bandit-pursuit-did-not-complete",
                             ["objectiveId"] = objectiveId,
                             ["pursuitTermination"] = ReadString(pursuitBattle, "termination"),
+                            ["abandonedBanditId"] = abandonedBanditIds.Count == 0 ? null : FirstVisibleHostileBanditId(failedState.RootElement),
+                            ["abandonedBanditCount"] = abandonedBanditIds.Count,
                             ["replayedChildActions"] = false
                         });
                         if (pursuitCompleted) continue;
@@ -3198,6 +3205,32 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
             return string.IsNullOrWhiteSpace(id) ? (null, null) : (id, ReadString(party, "name"));
         }
         return (null, null);
+    }
+
+    // A bandit that already survived one bounded pursuit keeps intercepting the same travel; after the
+    // attempt budget it is treated as scenery for this run instead of the planned route.
+    private static string? FirstVisibleHostileBanditId(JsonElement native)
+    {
+        if (native.ValueKind != JsonValueKind.Object ||
+            !native.TryGetProperty("state", out var stateElement) || stateElement.ValueKind != JsonValueKind.Object ||
+            !stateElement.TryGetProperty("nearbyParties", out var parties) || parties.ValueKind != JsonValueKind.Array)
+            return null;
+        foreach (var party in parties.EnumerateArray())
+        {
+            if (party.ValueKind != JsonValueKind.Object) continue;
+            if (!party.TryGetProperty("hostile", out var hostile) || hostile.ValueKind != JsonValueKind.True) continue;
+            if (!party.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String) continue;
+            if (!string.Equals(type.GetString(), "bandit", StringComparison.Ordinal)) continue;
+            if (party.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String) return id.GetString();
+        }
+        return null;
+    }
+
+    private static bool HasPursuableVisibleHostileBandit(JsonElement native, HashSet<string> abandoned)
+    {
+        var id = FirstVisibleHostileBanditId(native);
+        if (id is null) return false;
+        return !abandoned.Contains(id);
     }
 
     internal static bool HasVisibleHostileBandit(JsonElement native)

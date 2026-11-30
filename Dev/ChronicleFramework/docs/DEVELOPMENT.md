@@ -1,7 +1,17 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.835
+Contract version: 7.836
 
+## Contract 7.836 — 追击给足时间，纠缠的土匪本轮不再追
+
+`20261201-034944` 的两条事实：追踪子流程以 `host-stop-requested` 结束，其实是**子流程墙钟（4 分钟）到点被取消**（`AgentHostBattleSimulationLoop.cs:1161-1164`）；随后同一支土匪又打断同伴子流程，父循环下一次规划仍然撞上它。
+
+改动（`agenthost/AgentHostEstablishYourClanAutonomyLoop.cs`）：
+- `MaxVisibleBanditPursuitWallClock` 4 → **8 分钟**，让一场真实的追击+战斗有时间打完；
+- 新增 `abandonedBanditIds`：追击未完成时把当前可见土匪 id 记入，`HasPursuableVisibleHostileBandit` 不再把它当作可追击目标；trace `visible-bandit-pursuit-did-not-complete` 带上 `abandonedBanditCount`；
+- 新增 `FirstVisibleHostileBanditId`（原来的 `HasVisibleHostileBandit` 只返回布尔，取不到 id）。
+
+证据：Host 编译通过；`TestResults/20261201-040129` 起跑后供给成交、同伴完成，队伍 10 人。**未验证**：追击是否真的在 8 分钟内打出战斗。
 ## Contract 7.835 — 兵力持平就开打，别等到永远够不着
 
 7.832 把追击条件提到 4:3 之后，出现了反向死锁：十人队遇不到"少于七人"的匪帮（游荡土匪普遍接近二十人），于是**一场也不打、永远 level 1**；而升级只能靠打仗。`20261201-034529` 跑到 93 决策仍 renown 20、growth 只有开局那一次分点。
