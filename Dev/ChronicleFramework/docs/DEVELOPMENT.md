@@ -1,7 +1,18 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.832
+Contract version: 7.833
 
+## Contract 7.833 — 让决策者看得见对面有多少人
+
+`20261201-032909` 里十人队再次被团灭，但这次不是主动追击——是被土匪**撞上**的强制遭遇。追查决策链：`Test-ShouldAttack` 用 `nearbyParties` 找遭遇队伍的人数，可被撞上的那支队伍并不一定出现在 nearby 列表里，于是 `enemyMembers` 恒为 0，`members+1 >= enemy+2` 恒成立 → 永远选开打。
+
+改动：
+- `mod/AgentObserver.cs` 的 `context` 新增 `encounteredPartyMembers`（`PlayerEncounter.EncounteredParty.MemberRoster.TotalHealthyCount`，无遭遇为 -1）；
+- `harness/Test-AgentDeterministicProvider.ps1` 的 `Test-ShouldAttack` 在 nearby 里找不到人数时回退读这个字段。
+
+证据：`pwsh -NoProfile -File harness/Test-AgentDeterministicProvider.ps1 -SelfTest` → `DETERMINISTIC-PROVIDER-SELF-TEST: ALL PASS`；mod 编译通过；`TestResults/20261201-033840` 起跑后供应照常成交（金币 1000→690，食物 13.95 天）。
+
+未验证：遭遇战里是否真的因为人数劣势而改选离开（要等下一次被撞上）。
 ## Contract 7.832 — 一次团灭换来的教训：只打明显占优的仗
 
 `20261201-032432` 的完整轨迹：供给成交 → 募兵到 10 人 → `incidentBanditPursuitSimulation completed battle-and-captivity-resolved-and-verified` → **队伍只剩 1 人**（9 名新兵全灭），金币 10、食物 7.95 天。此前 `MaxBanditStrengthRatio = 2` 允许十人队去冲二十人的匪帮。

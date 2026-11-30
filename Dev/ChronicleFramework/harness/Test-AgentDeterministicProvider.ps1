@@ -1,4 +1,4 @@
-﻿#Requires -Version 7.0
+#Requires -Version 7.0
 [CmdletBinding()]
 param([int]$Port = 0, [string]$ReadyFile = '', [switch]$SelfTest)
 
@@ -66,6 +66,8 @@ function Test-ShouldAttack($obs) {
     foreach ($p in @(Get-Arg $state 'nearbyParties')) {
         if ([string](Get-Arg $p 'id') -ceq $enemyId) { $enemyMembers = [double](Get-Arg $p 'members') }
     }
+    # The party that intercepted us need not be listed as nearby; the observation publishes its strength.
+    if ($enemyMembers -le 0) { $enemyMembers = [double](Get-Arg $ctx 'encounteredPartyMembers') }
     if ($members -le 0) { return $false }
     if ($hero -lt 50 -and $enemyMembers -ge $members) { return $false }
     return ($members + 1) -ge ($enemyMembers + 2)

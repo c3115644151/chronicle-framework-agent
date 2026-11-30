@@ -189,6 +189,9 @@ internal static class ChronicleAgentObserver
         else json.Append(TotalItemCount(PlayerEncounter.Current.RosterToReceiveLootItems));
         Property(json, "encounteredPartyId", encounteredParty?.Id, true);
         Property(json, "encounteredPartyName", encounteredParty?.Name?.ToString(), true);
+        // The provider cannot judge whether a fight is winnable without the enemy's strength; nearbyParties
+        // does not necessarily contain the party that actually intercepted the main party.
+        json.Append(",\"encounteredPartyMembers\":").Append(encounteredParty == null ? -1 : encounteredParty.MemberRoster.TotalHealthyCount);
         json.Append(",\"isWaiting\":").Append(Bool(campaign.IsMainPartyWaiting));
         json.Append(",\"captivity\":");
         AppendPlayerCaptivityContext(json, campaign, menu?.StringId);
