@@ -20,6 +20,9 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
     internal const int MinimumGoldForProvisions = 60;
     internal const int MaxProvisioningPurchaseUnits = 20;
     internal const int MaxProvisioningAttempts = 6;
+    // Provisions may never take the purse below this: without coin the party cannot recruit, travel or trade,
+    // so emptying it to buy grain ends the run instead of feeding it (TestResults/20261130-234317).
+    private const int MinimumGoldSurvivalFloor = 40;
 
     internal delegate Task<JsonObject> ObjectiveExecutor(
         string objectiveId,
@@ -1230,8 +1233,11 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                         // per member.
                         var targetFoodUnits = (int)Math.Ceiling(10d * membersForFood * 0.05d);
                         provisioningRequest["maxPurchaseUnits"] = Math.Clamp(targetFoodUnits, 5, MaxProvisioningPurchaseUnits * 2);
-                        // A nearly empty larder may spend the whole purse; otherwise keep half of it.
-                        provisioningRequest["maxSpendGold"] = Math.Max(0, (int)Math.Floor(provisioningGold * (provisioningFood < 2d ? 1d : 0.5d)));
+                        // A nearly empty larder may spend down to the hard floor, but never the last coins: gold 0
+                        // leaves the party unable to recruit, travel or trade, and the whole loop stops
+                        // (TestResults/20261130-234317 sat at gold 0 with a starving party).
+                        var provisioningFloor = provisioningFood < 2d ? MinimumGoldSurvivalFloor : MinimumGoldSurvivalFloor * 2;
+                        provisioningRequest["maxSpendGold"] = Math.Max(0, (int)Math.Floor(provisioningGold - provisioningFloor));
                         // Only food feeds the party; the cheapest offer in a market is usually clay or hides.
                         provisioningRequest["requireFood"] = true;
                         using var provisioningDocument = JsonDocument.Parse(provisioningRequest.ToJsonString());

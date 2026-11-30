@@ -1,6 +1,13 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.816
+Contract version: 7.817
+
+## Contract 7.817 — 粮草底线与可持续门槛
+
+`TestResults/20261130-234317` 与 `235830` 把“队伍规模超过收入能力”这件事量化了：15–16 人一天吃约 0.75–0.8 份，10 天要 ~7.5 份 ≈ 195 金，而队伍手里只有 68 金；此时怎么分配都会挨饿。两处改动：
+
+1. **粮草硬底线**（`agenthost/AgentHostEstablishYourClanAutonomyLoop.cs`）：供应请求的 `maxSpendGold = gold - floor`，粮食 ≥2 天时 floor=80、<2 天时 floor=40。买粮永远不会把最后一点行动能力买掉——此前金币归零，整轮随即僵死。
+2. **可持续粮草门槛**（`agenthost/AgentHostEstablishClanRecruitmentLoop.cs`）：`party.food < 8 天` 时不允许募兵，记 `recruitment-food-floor-kept-for-provisions` 并交回父级先补粮。队伍不再在挨饿时继续扩编。
 
 ## Contract 7.816 — `party.food` 是“还剩几天”，买粮按天数折算成份数
 

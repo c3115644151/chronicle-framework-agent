@@ -15,6 +15,10 @@ internal static class AgentHostEstablishClanRecruitmentLoop
     // The reserve is held only while the party is this short on food; a full larder means the gold is
     // free to hire with.
     private const double ProvisionsReserveFoodDays = 5d;
+    // Growing while the larder is thin is how the party priced itself out of its own income: fifteen mouths
+    // needed 195 Gold of grain against a purse of 68 (TestResults/20261130-235830). Hiring waits until the
+    // larder can feed the current roster for eight days.
+    private const double RecruitmentFoodFloorDays = 8d;
     private const int SettlementTargetPageSize = 12;
     private const string QuestId = "rebuild_player_clan_storymode_quest";
     private const string RecruitmentMenuOptionId = "recruit_volunteers";
@@ -903,8 +907,20 @@ internal static class AgentHostEstablishClanRecruitmentLoop
 
                 var journal = await ReadJournalAsync(questDetailsClient, elapsed.Token);
                 var objective = AgentHostEstablishYourClanGoalLoop.BuildObjectiveSnapshot(journal);
-                if (ReadNumber(state["party"] as JsonObject, "food") is double currentFood && currentFood < ProvisionsReserveFoodDays)
+                if (ReadNumber(state["party"] as JsonObject, "food") is double currentFood && currentFood < RecruitmentFoodFloorDays)
+                {
                     objective["provisionsReserveGold"] = MinimumGoldReserveForProvisions;
+                    ledger.Trace.Add(new JsonObject
+                    {
+                        ["stage"] = "recruitment-food-floor-kept-for-provisions",
+                        ["partyFoodDays"] = currentFood,
+                        ["floorDays"] = RecruitmentFoodFloorDays,
+                        ["nativeRecruitAttempted"] = false
+                    });
+                    return BuildResult("interrupted", "recruitment-food-floor-kept-for-provisions",
+                        "The party larder is below the sustainable floor; the Gold leg must refill it before the party grows.",
+                        "recruitment-food-floor-kept-for-provisions", state, currentRecruitOffers);
+                }
                 if (ReadBoolean(objective["partySize"] as JsonObject, "met"))
                     return BuildResult("completed", "native-party-size-journal-target-met", "The original Journal reports the dynamic PartySize objective as met.", null, state, currentRecruitOffers, journal, objective);
                 // Stop recruiting short of the reserve only while the party is actually short on food;
