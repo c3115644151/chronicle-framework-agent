@@ -1,6 +1,15 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.815
+Contract version: 7.816
+
+## Contract 7.816 — `party.food` 是“还剩几天”，买粮按天数折算成份数
+
+`TestResults/20261130-233905` 一次读到了三个数：`party.food = 1.95`、`party.foodInventory = 1`、`party.foodChange = -0.05`（单人一天吃 0.05 份）。也就是说 **`party.food` 是剩余天数，不是背包份数**——此前所有“买了粮却不涨”的困惑都来自这个语义错位，而供应门禁 `party.food < 5` 本身是对的。
+
+改动（`agenthost/AgentHostEstablishYourClanAutonomyLoop.cs`）：目标份数从“每人 10 份”改成按天数折算的 `ceil(10 天 × 人数 × 0.05)`；观察（`agenthost/AgentHostHarnessProgressTrace.cs`）补 `partyFoodInventory`，让天数/份数/日耗三个数永远一起出现在证据里。
+
+真机（`TestResults/20261130-234444`）：16 人的队伍买到 6 份粮后 `food` 从饥饿值升到 **6.2 天**（`gold-inverse-verified` 成交），此前一直是 0.2 / -0.95。
+
 
 ## Contract 7.815 — 有活的 Host 会话就等于 Agent 在掌舵
 

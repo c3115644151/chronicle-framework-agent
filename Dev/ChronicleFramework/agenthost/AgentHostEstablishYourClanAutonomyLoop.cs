@@ -1224,7 +1224,11 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                         // food is about one unit per member.
                         var provisioningMembers = ReadDouble(provisioningState["party"] as JsonObject, "members");
                         var membersForFood = double.IsFinite(provisioningMembers) && provisioningMembers >= 1 ? provisioningMembers : 1;
-                        var targetFoodUnits = (int)Math.Ceiling(membersForFood) * 10;
+                        // party.food is DAYS of food left, party.foodInventory is the unit count and party.foodChange
+                        // is units eaten per day (TestResults/20261130-233905: food 1.95, inventory 1, change -0.05
+                        // for one member). Ten days of food is therefore members * 0.05 * 10 units, not one unit
+                        // per member.
+                        var targetFoodUnits = (int)Math.Ceiling(10d * membersForFood * 0.05d);
                         provisioningRequest["maxPurchaseUnits"] = Math.Clamp(targetFoodUnits, 5, MaxProvisioningPurchaseUnits * 2);
                         // A nearly empty larder may spend the whole purse; otherwise keep half of it.
                         provisioningRequest["maxSpendGold"] = Math.Max(0, (int)Math.Floor(provisioningGold * (provisioningFood < 2d ? 1d : 0.5d)));
