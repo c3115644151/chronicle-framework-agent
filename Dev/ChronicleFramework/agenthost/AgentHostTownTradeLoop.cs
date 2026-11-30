@@ -456,7 +456,25 @@ internal static class AgentHostTownTradeLoop
                     });
                 }
                 if (ReadString(receipt, "status") != "completed")
+                {
+                    if (action == "trade")
+                    {
+                        // The quote numbers are the whole question when Native refuses a draft; record them
+                        // with the receipt so the next run answers it instead of guessing.
+                        var quotedOffers = previousReceipt?["data"] as JsonObject;
+                        ledger.Trace.Add(new JsonObject
+                        {
+                            ["stage"] = "town-trade-quote-rejected-detail",
+                            ["requestedAmount"] = ReadInt(arguments, "amount", 0),
+                            ["requestedItemViewModelId"] = ReadString(arguments, "itemViewModelId"),
+                            ["screenPlayerGold"] = ReadInt(quotedOffers, "playerGold", -1),
+                            ["stateGold"] = ReadInt(state["economy"] as JsonObject, "gold", -1),
+                            ["offerCount"] = (quotedOffers?["buyOffers"] as JsonArray)?.Count ?? 0,
+                            ["nativeMessage"] = ReadString(receipt, "message") ?? ReadString(receipt, "error")
+                        });
+                    }
                     throw new AgentHostException("town-trade-native-action-rejected", $"Native rejected the current {action} action; no replay was attempted.");
+                }
 
                 if (action == "mapSettlementTargets") safeTowns = FilterSafeTowns(receipt, visitedTowns);
                 if (action == "move")
