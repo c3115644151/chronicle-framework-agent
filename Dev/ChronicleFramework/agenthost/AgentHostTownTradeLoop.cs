@@ -32,6 +32,7 @@ internal static class AgentHostTownTradeLoop
         // whole affordable stock and leaves the party with two coins and a negative larder
         // (TestResults/20261130 saveauto2: gold 2, food -1.25), which no later leg can recover from.
         var maxSpendGold = ReadInt(request, "maxSpendGold", 0);
+        var requireFood = request.TryGetProperty("requireFood", out var requireFoodElement) && requireFoodElement.ValueKind == JsonValueKind.True;
         using var elapsed = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         elapsed.CancelAfter(TimeSpan.FromSeconds(maxElapsedSeconds));
 
@@ -341,7 +342,7 @@ internal static class AgentHostTownTradeLoop
                     using (var movingFresh = await stateClient.ReadStateAsync(elapsed.Token)) currentNative = ParseObject(movingFresh.RootElement);
                     continue;
                 }
-                var actionCatalog = BuildActionCatalog(state, previousReceipt, safeTowns, moveTargetId, maxPurchaseUnits, allowMapAfterNativeTownLeave, maxSpendGold);
+                var actionCatalog = BuildActionCatalog(state, previousReceipt, safeTowns, moveTargetId, maxPurchaseUnits, allowMapAfterNativeTownLeave, maxSpendGold, requireFood);
                 var controls = BuildControlCatalog(state, moveTargetId, moveStartPending);
                 if (actionCatalog.Count == 0 && controls.Count == 0)
                 {
@@ -678,7 +679,8 @@ internal static class AgentHostTownTradeLoop
         string? moveTargetId,
         int maxPurchaseUnits,
         bool allowMapAfterNativeTownLeave = false,
-        int maxSpendGold = 0)
+        int maxSpendGold = 0,
+        bool requireFood = false)
     {
         var context = state["context"] as JsonObject;
         var gameState = ReadString(context, "gameState");
@@ -697,6 +699,10 @@ internal static class AgentHostTownTradeLoop
             if (previousAction == "tradeOptions" && ReadString(previousReceipt, "status") == "completed")
             {
                 var offers = GetBuyableGoods(previousReceipt);
+                // A provisioning trip must buy food: the cheapest offer in a market is often clay or hides, and
+                // buying those starves the party while the Gold inverse still verifies
+                // (TestResults/20261130-225540 spent 944 Gold and kept party.food at its starving value).
+                if (requireFood) offers = offers.Where(offer => ReadBoolean(offer, "isFood")).ToArray();
                 if (offers.Length == 0) return new JsonArray(new JsonObject { ["action"] = "tradeCancel", ["arguments"] = new JsonArray() });
                 // The trade screen reports MainHero.Gold itself, and the Campaign state's economy.gold lags
                 // behind it while the market is open: quoting from the stale number made Native reject the

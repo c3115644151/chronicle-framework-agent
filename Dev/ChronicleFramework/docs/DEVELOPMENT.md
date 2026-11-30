@@ -1,6 +1,13 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.813
+Contract version: 7.814
+
+## Contract 7.814 — 供应必须买食物，而且 `party.food` 的语义要先验证
+
+`TestResults/20261130-225540` 里三次供应都报 `one-native-buy-otherinventory-goods-and-gold-inverse-verified`（金币逆差、物品计数、市场库存都对上），金币从 1000 掉到 56，可 `party.food` 一直是 **-1**；改成按天买粮后（`231118`）同样是三次已验证成交、金币 510→58，`party.food` 恒为 **0.2**。这说明两件事：
+
+1. 之前买的不是食物——市场里最便宜的商品往往是黏土/兽皮，`GetBuyableGoods` 只按 `nativeTooltipType == Goods` 过滤，没要求 `isFood`。现在供应请求带 `requireFood: true`，交易切片对报价再做一次 `isFood` 过滤（`agenthost/AgentHostTownTradeLoop.cs`）。
+2. `party.food` 的语义与“背包里有几份粮”不一致，必须先量清楚（观察层同时发布 `foodInventory = party.TotalFoodAtInventory` 与 `foodChange`），否则供应门禁 `party.food < 5` 会一直触发。
 
 ## Contract 7.813 — 供应只花一半钱袋，余量只在还买得起时留
 

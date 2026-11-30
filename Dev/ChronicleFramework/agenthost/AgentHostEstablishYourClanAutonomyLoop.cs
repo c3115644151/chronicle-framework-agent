@@ -1218,10 +1218,18 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                         ledger.Trace.Add(provisioningTrace);
                         var provisioningRequest = JsonNode.Parse(request.GetRawText())?.AsObject()
                             ?? throw new AgentHostException("establish-clan-provisioning-request-invalid", "The current EYC run request could not be copied into the provisioning slice.");
-                        provisioningRequest["maxPurchaseUnits"] = MaxProvisioningPurchaseUnits;
-                        // Spend at most half the purse on one trip: draining it to the last coin leaves the party
-                        // with nothing for recruits, wages or travel and no way back up (saveauto2 gold 2, food -1.25).
-                        provisioningRequest["maxSpendGold"] = Math.Max(0, (int)Math.Floor(provisioningGold * 0.5));
+                        // Buy in days of food, not in a share of the purse: a fixed share either starves a large
+                        // party or overpays for a small one (TestResults/20261130-223756 ended at food 0.2 with a
+                        // half-spend cap). One member eats roughly a tenth of a food unit a day, so ten days of
+                        // food is about one unit per member.
+                        var provisioningMembers = ReadDouble(provisioningState["party"] as JsonObject, "members");
+                        var membersForFood = double.IsFinite(provisioningMembers) && provisioningMembers >= 1 ? provisioningMembers : 1;
+                        var targetFoodUnits = (int)Math.Ceiling(membersForFood) * 10;
+                        provisioningRequest["maxPurchaseUnits"] = Math.Clamp(targetFoodUnits, 5, MaxProvisioningPurchaseUnits * 2);
+                        // A nearly empty larder may spend the whole purse; otherwise keep half of it.
+                        provisioningRequest["maxSpendGold"] = Math.Max(0, (int)Math.Floor(provisioningGold * (provisioningFood < 2d ? 1d : 0.5d)));
+                        // Only food feeds the party; the cheapest offer in a market is usually clay or hides.
+                        provisioningRequest["requireFood"] = true;
                         using var provisioningDocument = JsonDocument.Parse(provisioningRequest.ToJsonString());
                         var provisions = await AgentHostTownTradeLoop.RunAsync(
                             provisioningDocument.RootElement, provisioningStateClient, provisioningActionClient, provider, ledger, elapsed.Token);
