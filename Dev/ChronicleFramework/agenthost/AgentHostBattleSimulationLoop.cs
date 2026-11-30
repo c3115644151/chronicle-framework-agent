@@ -15,6 +15,16 @@ internal static class AgentHostBattleSimulationLoop
     // One renown point needs roughly one bandit fight, so the route has to survive several
     // travel legs; the cap only stops a route that never finds contact at all.
     private const int MaxHuntTravelLegs = 24;
+    // Fight only what the party can plausibly beat; the ratio is deliberately generous because outnumbering
+    // the enemy is what makes a victory, and a victory is what earns the experience.
+    private const int MaxBanditStrengthRatio = 2;
+
+    private static bool IsWinnableBanditTarget(JsonObject target, int ownHealthy)
+    {
+        var enemyHealthy = ReadInt(target, "healthyMemberCount", -1);
+        if (enemyHealthy < 0) return false;
+        return enemyHealthy <= Math.Max(ownHealthy, 1) * MaxBanditStrengthRatio;
+    }
     private const double MinimumHuntTravelDistance = 3d;
     private const double MinimumFarHuntDistance = 30d;
     internal const int MaxPassiveWaitDecisions = 8;
@@ -1426,8 +1436,13 @@ internal static class AgentHostBattleSimulationLoop
             if (!string.IsNullOrWhiteSpace(targetId) && string.Equals(targetId, activeTarget, StringComparison.Ordinal))
                 return catalog;
             if (!string.IsNullOrWhiteSpace(activeTarget)) return catalog;
+            // A bandit host twice the party's size is not a fight, it is a wipe: the Renown leg used to offer
+            // every visible bandit, so a two-man party kept declining nineteen-man hosts and nothing was ever
+            // fought, which is also why the hero never earned a single level (player feedback m26794).
+            var ownHealthy = Math.Max(ReadInt(state["party"] as JsonObject, "members", 0) - ReadInt(state["party"] as JsonObject, "wounded", 0), 1);
             var visibleBandits = observedTargets.OfType<JsonObject>().Any(x => ReadString(x, "type") == "bandit" && ReadBoolean(x, "hostile") &&
-                !string.IsNullOrWhiteSpace(ReadString(x, "id")) && deferredPartyTargetIds?.Contains(ReadString(x, "id")!) != true);
+                !string.IsNullOrWhiteSpace(ReadString(x, "id")) && IsWinnableBanditTarget(x, ownHealthy) &&
+                deferredPartyTargetIds?.Contains(ReadString(x, "id")!) != true);
             if (visibleBandits)
                 Add(catalog, "pursue", "PartyId");
             else if (!mapPartyTargetsQueried)

@@ -1,7 +1,16 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.825
+Contract version: 7.826
 
+## Contract 7.826 — 只打能打赢的土匪（并记下真正的拦路石）
+
+成长弧要成立，英雄必须先打得起仗。父循环的追击目录原来把视野内**任何**敌对土匪都列为 pursue 候选，于是 2 人队伍不断遇到 19 人 host，选择永远是回避，英雄一次都没升过级（TestResults/20261201-021820 跑到 361 决策仍是 level 1、renown 20）。改动：AgentHostBattleSimulationLoop 新增 MaxBanditStrengthRatio = 2 与 IsWinnableBanditTarget，只有当目标 healthyMemberCount <= max(我方健康人数,1) * 2 时才把 pursue 放进目录；视野里只有强敌时退回移动/搜索，而不是送死。
+
+证据：Host 编译通过；真机 20261201-022545 未走到 renown 腿（见下），该分支**尚未被实战触发**。
+
+同轮记录的两条硬事实：
+1. **供应买入仍然不落地**是当前最大的拦路石：20261201-022545 里 partyProvisioning 连续返回 one-native-buy-accepted-settlement-deferred-to-caller，金币恒 510，随后每轮被 recruitment-food-floor-kept-for-provisions 打回，父循环原地循环，renown/战斗/成长全部够不到。
+2. 开局夹具 ChronicleEycDev-opening-20261126 的 state.economy.gold **实测是 1000**（probe-trade-inquiry.ps1 首行 gold=1000），之前 夹具 0 金 的读数来自一次未就绪的状态读取，已作废。
 ## Contract 7.825 — 面板成长行补上"换装"
 
 `mod/AgentStatusPanel.cs` 的 `GrowthLine` 增加 `换装 +N`（读 `progress.growth.gearEquipped`），与专精/属性/Perk/升兵并列。
