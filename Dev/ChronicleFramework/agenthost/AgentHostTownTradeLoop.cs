@@ -437,6 +437,33 @@ internal static class AgentHostTownTradeLoop
                     // so wait for Native to close the screen instead of cancelling the queue.
                     string? closedBy = null;
                     var goldBeforeAccepted = ReadInt(state["economy"] as JsonObject, "gold", -1);
+                    // A Native Trade commit can sit behind its own confirmation prompt: the market accepts the
+                    // confirm, keeps the draft, and discards it when the screen closes unanswered, so Gold never
+                    // moves (TestResults/20261201-022545: six provisioning rounds, gold 510 throughout).
+                    for (var attempt = 0; attempt < 2; attempt++)
+                    {
+                        using var inquiryPoll = await stateClient.ReadStateAsync(elapsed.Token);
+                        var inquiryRoot = JsonNode.Parse(inquiryPoll.RootElement.GetRawText())?.AsObject();
+                        var inquiryState = inquiryRoot?["state"] as JsonObject ?? inquiryRoot;
+                        var inquiryContext = inquiryState?["context"] as JsonObject;
+                        if (!ReadBoolean(inquiryContext, "inquiryOpen")) break;
+                        var inquiry = inquiryContext?["inquiry"] as JsonObject;
+                        var inquiryToken = ReadString(inquiry, "token");
+                        if (string.IsNullOrWhiteSpace(inquiryToken)) break;
+                        using var inquiryResponse = await actionClient.ExecuteTownTradeActionAsync("respondInquiry", new JsonObject
+                        {
+                            ["token"] = inquiryToken,
+                            ["choice"] = "affirmative"
+                        }, elapsed.Token);
+                        var inquiryReceipt = JsonNode.Parse(inquiryResponse.RootElement.GetRawText())?.AsObject() ?? new JsonObject();
+                        ledger.Trace.Add(new JsonObject
+                        {
+                            ["stage"] = "town-trade-confirm-inquiry-answered",
+                            ["inquiryKind"] = ReadString(inquiry, "kind"),
+                            ["nativeActionStatus"] = ReadString(inquiryReceipt, "status")
+                        });
+                        await Task.Delay(400, elapsed.Token);
+                    }
                     for (var poll = 0; poll < 12; poll++)
                     {
                         await Task.Delay(500, elapsed.Token);

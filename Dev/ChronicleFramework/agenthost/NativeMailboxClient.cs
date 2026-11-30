@@ -342,6 +342,8 @@ internal sealed class NativeMailboxClient : IAgentHostVillageToolsQuestNativeCli
             "mapSettlementTargets" or "resume" or "tradeOptions" or "tradeConfirm" or "tradeCancel" or "tradeCancelChanges" or "inventoryDone" => arguments.Count == 0,
             "move" => HasOnlyKeys(arguments, "settlementId") && HasText(arguments, "settlementId"),
             "menuSelect" => HasOnlyKeys(arguments, "menuId", "optionId") && HasText(arguments, "menuId") && HasText(arguments, "optionId"),
+            "respondInquiry" => HasOnlyKeys(arguments, "token", "choice") && HasText(arguments, "token") &&
+                arguments["choice"] is JsonValue choiceNode && choiceNode.TryGetValue<string>(out var choice) && choice == "affirmative",
             "trade" => HasOnlyKeys(arguments, "direction", "itemViewModelId", "inventorySide", "amount") &&
                 arguments["direction"] is JsonValue directionNode && directionNode.TryGetValue<string>(out var direction) && direction == "buy" &&
                 arguments["inventorySide"] is JsonValue sideNode && sideNode.TryGetValue<string>(out var side) && side == "OtherInventory" &&
@@ -365,7 +367,8 @@ internal sealed class NativeMailboxClient : IAgentHostVillageToolsQuestNativeCli
             ("tradeConfirm", "{}"),
             ("tradeCancel", "{}"),
             ("tradeCancelChanges", "{}"),
-            ("inventoryDone", "{}")
+            ("inventoryDone", "{}"),
+            ("respondInquiry", "{\"token\":\"current-native-inquiry-token\",\"choice\":\"affirmative\"}")
         };
         foreach (var item in validCases) ValidateTownTradeAction(item.Action, JsonNode.Parse(item.Json)!.AsObject());
         var invalidCases = new (string Action, string Json)[]

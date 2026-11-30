@@ -1,6 +1,26 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.826
+Contract version: 7.827
+
+## Contract 7.827 — 交易确认的询问被回答后，买入真的成交了
+
+根因：`tradeConfirm` 在"`postconditionPassed` 不成立且有原生询问开着"时返回 `accepted`——即成交被它自己的确认提示挡住。交易切片原先只轮询状态、从不回答这个提示，于是市场在界面关闭时丢掉草稿，金币一个子儿都不动（`20261201-022545` 连续六轮供应、金币恒 510）。
+
+改动：
+- `TownTradeActions` 加入 `respondInquiry`；`ValidateTownTradeAction` 只接受 `{token, choice:"affirmative"}`（并补自测用例）。
+- `AgentHostTownTradeLoop` 的 `accepted` 分支在轮询结算前，先读一次状态；若 `context.inquiryOpen` 且有 token，就用自己的 action 通道回答 affirmative（最多 2 次），记 trace `town-trade-confirm-inquiry-answered`，然后再等结算。
+
+真机证据（`TestResults/20261201-025433-deterministic-eyc-ChronicleEycDev-opening-20261126`）：
+
+| 指标 | 改动前 | 改动后 |
+|---|---|---|
+| 金币 | 恒 510 | 510 → **10**（真的花出去了） |
+| 食物 | 1.95 天 | **13.95 天**（13 份） |
+| 队伍人数 | 2 | **10** |
+
+同轮还出现一次 `partyProvisioning failed town-trade-native-commit-unverified`——成交已发生，但那一笔的回执没有同时满足 Host 的金币逆差核对，属于下一步要收窄的边界，不是"没买到"。
+
+未验证：`respondInquiry` 在 `town-trade` 独立切片（`Test-AgentLiveModelLoop.ps1 -Profile town-trade`）里的等式校验是否仍匹配（profile 由 Host catalog 动态取，理论一致）。
 
 ## Contract 7.826 — 只打能打赢的土匪（并记下真正的拦路石）
 

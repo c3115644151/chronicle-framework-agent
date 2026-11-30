@@ -33,7 +33,10 @@ internal static class AgentHostCampaignLoop
     internal static readonly HashSet<string> TownTradeActions = new(StringComparer.Ordinal)
     {
         "mapSettlementTargets", "move", "menuSelect", "tradeOptions", "trade", "tradeConfirm",
-        "tradeCancel", "tradeCancelChanges", "inventoryDone"
+        "tradeCancel", "tradeCancelChanges", "inventoryDone",
+        // A Native Trade commit can be gated behind its own confirmation prompt; without answering it the
+        // accepted confirm never settles and the market silently discards the draft (TestResults/20261201-022545).
+        "respondInquiry"
     };
 
     internal static readonly HashSet<string> TournamentActions = new(StringComparer.Ordinal)
