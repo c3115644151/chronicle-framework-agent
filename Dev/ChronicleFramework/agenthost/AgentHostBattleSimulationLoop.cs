@@ -51,6 +51,9 @@ internal static class AgentHostBattleSimulationLoop
 
         using var elapsed = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         elapsed.CancelAfter(TimeSpan.FromSeconds(maxElapsedSeconds));
+        // A pursuit or a battle runs on Native time the mod must not fast-forward underneath. The lease
+        // expires on its own, so an abandoned child cannot leave the player stuck at 1x forever.
+        client.SetTravelPaceLease(false);
         var actionsExecuted = 0;
         var rejected = 0;
         // Passive waiting cannot be the whole plan: with no hostile target in hand, eight waits is
@@ -119,6 +122,9 @@ internal static class AgentHostBattleSimulationLoop
             for (var localIndex = 1; ledger.Decisions < maxDecisions; localIndex++)
             {
                 elapsed.Token.ThrowIfCancellationRequested();
+                // The lease expires on its own, so a long chase has to keep asking for the stopped
+                // window rather than pinning the pace once when the child entry happened.
+                client.SetTravelPaceLease(false);
                 var iteration = priorDecisions + localIndex;
                 var native = currentNative ?? throw new AgentHostException("native-observation-missing", "The Host lost its current Native observation.");
                 if (ReadInt(native, "processId", -1) != processId)
@@ -309,6 +315,7 @@ internal static class AgentHostBattleSimulationLoop
                 // pursued so ordinary Native chase behavior can continue.
                 if (ShouldPauseForVisibleHostileDecision(native))
                 {
+                    client.SetTravelPaceLease(false);
                     var modeBeforePause = ReadString(native, "timeControlMode");
                     var dayBeforePause = ReadDouble(native, "campaignDay", double.NaN);
                     var pauseStartedUtc = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture);

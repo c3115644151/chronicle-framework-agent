@@ -68,6 +68,9 @@ internal interface IAgentHostBattleSimulationNativeClient : IAgentHostCampaignNa
 {
     Task<JsonDocument> ExecuteBattleSimulationActionAsync(string action, JsonObject arguments, CancellationToken cancellationToken);
     Task<JsonDocument> PauseForVisibleHostileDecisionAsync(CancellationToken cancellationToken);
+    // The Host tells the mod when it wants a stopped decision window instead of leaving the mod to guess.
+    // Default: fakes and read-only clients simply do not ask for one.
+    void SetTravelPaceLease(bool allow) { }
 }
 
 internal interface IAgentHostBattleMissionNativeClient

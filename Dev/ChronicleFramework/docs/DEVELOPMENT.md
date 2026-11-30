@@ -1,6 +1,25 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.799
+Contract version: 7.800
+
+## Contract 7.800 — 旅行快进不再靠猜：Host 用租约声明它要停表
+
+7.798 留下的两条互相矛盾的诊断在这里收口：`agent-travel-pace-skipped|hostileInSight=True` 既把正常赶路挡死（`TestResults/20261130-122824` 里每次换城要 7 分钟现实时间），又挡不住真正的竞态——把守卫删掉后立刻复现 `visible-hostile-native-pause-unverified`（`TestResults/20261130-124024`，追击失败）。原因很简单：只有 Host 知道自己什么时候需要停止的决策窗口，mod 只能猜。
+
+改动（三处，各自一个消费者）：
+- `agenthost/AgentHostDecisionCycle.cs:67` `IAgentHostBattleSimulationNativeClient` 新增 **默认实现** 的 `void SetTravelPaceLease(bool allow) { }`——默认实现是必需的，否则 `FakeBattleMissionNativeClient` / `FakeVisibleBanditMoveClient` / `FakeMapDialogueNativeClient` / `FakeVillagersInNeedRecruitmentClient` 四个假客户端立刻 CS0535；
+- `agenthost/NativeMailboxClient.cs`（`TravelPaceLeaseFileName = "agent-pace.json"`）把租约原子写到协议根：`{allow, utc, untilUtc}`。`allow=false` 时 `untilUtc = now + 60s`——**租约自带过期**，被遗弃的子流程不可能把玩家永久钉在 1x；
+- `agenthost/AgentHostBattleSimulationLoop.cs`：`RunAsync` 入口写一次 `false`，之后 **每轮决策重写一次**（长追击必须持续申请，而不是在入口钉一次），`ShouldPauseForVisibleHostileDecision` 分支再多写一次。
+
+mod 侧 `mod/ChronicleAgentTravelPace.cs` 删掉 `hostileInSight` 与 `latched` 两个猜测式字段，改为开头先问租约：`HostWantsStoppedWindow()` 在 `CHRONICLE_HARNESS_TEMP`（有则用）否则 `ChronicleAgentControlChannel.ProtocolRoot()` 下读 `agent-pace.json`，`allow=false` 且 `untilUtc > now` 就立刻退回 `StoppablePlay` 并写 `agent-travel-pace|fastForward=false|reason=host-lease`。其余守卫保持客观事实：Host 掌输入、队伍在移动、不在定居点、时钟未锁、没有遭遇、没有询问。
+
+真机证据（`TestResults/20261130-125303`，确定性 provider，行程 04:54Z→05:09Z）：`campaignDay` 91078.375 → 91080.638，**15 分钟推进 2.26 天**；对照 7.798 前的基线 0.025 天/分钟，约 **6 倍**。同一轮里 `agent-travel-pace-skipped|hostileInSight=True` 完全消失，`agent-travel-pace|fastForward=true` 只在真正赶路时出现。
+
+同轮实测到两条对下一步有用的事实（都是零模型探针，`TestResults/_tmp/`）：
+- `mapPartyTargets` 在这份夹具的当时时刻返回 **0 个队伍**——`nearbyParties` 过滤的是 `Party.IsVisible`，所以 renown 腿在 40 个观察窗口里 `visibleHostileBanditCount=0` 不是日志缺陷，是地图上真的没有可见队伍；盲目换城并不能把它们找出来。
+- 城镇竞技场菜单存在 `join_tournament` 选项，但点击后菜单原样不变（`menu=town_arena`、选项集合不变、`tournament.available=false|reason=No active Native MissionState`）；`town_enter_arena` 能进场，场内的 `ArenaMaster` 会话首句只给 `arena_intro_2`，报名选项要**先 Continue 过开场白**才会出现。锦标赛这条路要先修这条会话链，不能直接 `menuSelect join_tournament`。
+
+未解决：renown 腿仍无目标可打（地图上零可见队伍），partySize 被 `party-capacity-blocked-until-renown` 卡在 20/25，gold 已被招募烧到 0。下一步要在「修锦标赛会话链拿声望」与「找 hideout / 村庄 issue 这类不依赖随机遭遇的声望来源」之间做一次有界选择。
 
 ## Contract 7.747 — Host 有界驱动 Mission 会话（首次真机走通遭遇对话）
 

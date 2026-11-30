@@ -26,7 +26,10 @@ function Choose-ArgValue($action, [string]$name) {
     if ($name -match 'OptionId|Choice|choice') {
         # Encounter menu: str_order_attack is the original Send Troops/BattleSimulation
         # route and the only way to advance the EYC Renown objective; prefer it over leave.
-        $attack = @($values | Where-Object { [string]$_ -cmatch 'str_order_attack' })
+        # The encounter menu names the fight option 'attack' on some encounters and 'str_order_attack' on
+        # others; both are the same Native Send Troops route, and missing one made the agent walk away from
+        # every fight it could have won.
+        $attack = @($values | Where-Object { [string]$_ -cmatch '^(str_order_attack|attack)$' })
         if ($attack.Count -gt 0 -and (Test-ShouldAttack $script:CurrentObs)) { return $attack[0] }
         # Companion hiring: the Wanderer greeting only reaches the hire offer through the current
         # business line, and the quoted price is only accepted through response_1. Every hire step
@@ -285,6 +288,9 @@ if ($SelfTest) {
     }
     T 'priority-over-first' '{"allowedActions":[{"action":"move","arguments":[],"argumentValues":{}},{"action":"recruitOptions","arguments":[],"argumentValues":{}}],"allowedControls":[],"observation":{}}' {
         param($d) $d.action -ceq 'recruitOptions'
+    }
+    T 'encounter-attack-option-is-the-fight' '{"allowedActions":[{"action":"menuSelect","arguments":["MenuId","OptionId"],"argumentValues":{"MenuId":["encounter"],"OptionId":["attack","leave"]}}],"allowedControls":[],"observation":{"state":{"party":{"members":20,"heroHitPoints":100},"context":{"encounteredPartyId":"bandit-1"},"nearbyParties":[{"id":"bandit-1","members":12}]}}}' {
+        param($d) $d.action -ceq 'menuSelect' -and $d.arguments.OptionId -ceq 'attack'
     }
     T 'sole-pursuit-outranks-observe' '{"allowedActions":[{"action":"pursue","arguments":["PartyId"],"argumentValues":{}}],"allowedControls":["observeAgain"],"observation":{"state":{}}}' {
         param($d) $d.action -ceq 'pursue'

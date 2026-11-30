@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -839,6 +839,28 @@ internal sealed class NativeMailboxClient : IAgentHostVillageToolsQuestNativeCli
 
     public Task<JsonDocument> ExitEndedBattleMissionAsync(CancellationToken cancellationToken) =>
         SendAsync("missionRetreat", new JsonObject(), acceptedResponseExpected: false, cancellationToken);
+
+    internal const string TravelPaceLeaseFileName = "agent-pace.json";
+
+    // The mod owns the game clock's travel pace. The Host only has to say when it wants a stopped window,
+    // instead of the mod guessing at ranges.
+    public void SetTravelPaceLease(bool allow)
+    {
+        try
+        {
+            var target = Path.Combine(_root, TravelPaceLeaseFileName);
+            var body = new JsonObject
+            {
+                ["allow"] = allow,
+                ["utc"] = DateTimeOffset.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+                ["untilUtc"] = (allow ? DateTimeOffset.UtcNow : DateTimeOffset.UtcNow.AddSeconds(60)).ToString("O", System.Globalization.CultureInfo.InvariantCulture)
+            }.ToJsonString();
+            File.WriteAllText(target + ".tmp", body, new UTF8Encoding(false));
+            File.Move(target + ".tmp", target, overwrite: true);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
 
     public Task<JsonDocument> PauseForVisibleHostileDecisionAsync(CancellationToken cancellationToken) =>
         SendAsync("pause", new JsonObject(), acceptedResponseExpected: false, cancellationToken);
