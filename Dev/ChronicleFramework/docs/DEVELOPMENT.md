@@ -1,7 +1,14 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.836
+Contract version: 7.837
 
+## Contract 7.837 — 新兵打不过同数量的匪帮，改成 3:2 才开打
+
+`20261201-040129` 终于打上了仗：`incidentBanditPursuitSimulation completed battle-and-captivity-resolved-and-verified`——但结果是**十人队打到只剩一人**（`mem 10 → 1`、金币 10）。1:1 的对等条件对**新兵**来说仍是不够：募来的兵单体战斗力弱于匪帮。
+
+修法：`BanditFightAdvantageNumerator/Denominator` 由 1/1 改为 **3/2**，即我方健康人数达到对方 1.5 倍才把追击放进目录（10 人时只打 ≤ 6 人）。配合 7.836 的 8 分钟追击窗口，既不送死，也不至于无仗可打。
+
+真机状态（`TestResults/20261201-040714`）：供给成交、同伴完成、队伍 10 人；尚未发生战斗，**判据未实战验证**。
 ## Contract 7.836 — 追击给足时间，纠缠的土匪本轮不再追
 
 `20261201-034944` 的两条事实：追踪子流程以 `host-stop-requested` 结束，其实是**子流程墙钟（4 分钟）到点被取消**（`AgentHostBattleSimulationLoop.cs:1161-1164`）；随后同一支土匪又打断同伴子流程，父循环下一次规划仍然撞上它。

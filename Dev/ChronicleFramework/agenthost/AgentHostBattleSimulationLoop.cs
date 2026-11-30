@@ -20,8 +20,11 @@ internal static class AgentHostBattleSimulationLoop
     // Requiring a 4:3 edge left a ten-man party with nobody it was allowed to attack (every roaming bandit
     // host is near twenty), so the hero never fought and never levelled. Parity is the honest bar: never
     // charge when outnumbered, but do not refuse an even fight either.
-    private const int BanditFightAdvantageNumerator = 1;
-    private const int BanditFightAdvantageDenominator = 1;
+    // Parity lost every time: ten recruits charged a bandit host of similar size and the party was wiped
+    // (TestResults/20261201-040129 finished battle-and-captivity-resolved with one survivor). Recruits are
+    // weaker per man than bandits, so the party needs a 3:2 edge before the fight is worth taking.
+    private const int BanditFightAdvantageNumerator = 3;
+    private const int BanditFightAdvantageDenominator = 2;
 
     private static bool IsWinnableBanditTarget(JsonObject target, int ownHealthy)
     {
