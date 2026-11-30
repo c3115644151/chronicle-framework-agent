@@ -13,6 +13,7 @@ Contract version: 7.807
 改动三（`agenthost/AgentHostEstablishClanRecruitmentLoop.cs`）：7.803 的补给储备原本无条件生效，把三条既有招募自测打成盲区——`--provider-self-test` 在 7.803 之后一直红着（`establish-clan-recruitment-loop-self-test-failed`：夹具金币 25/100 低于 120 → 招募目录为空 → `recruitCatalog[0]` 越界），而 CI 的构建作业没跑这条自测，所以没人发现。现在储备只在**队伍真的缺粮**时持有：主循环判据加 `party.food < ProvisionsReserveFoodDays(5)`，目录与 `BuildRecruitmentOffersObservation` 的“可负担”统一按 objective 上的 `provisionsReserveGold` 计算；粮食充足时金币可以全部用来募兵。另补 `establish-clan-recruitment-reserve-held-gold-is-not-spendable` 断言“金 ≤ 储备时目录为空”，以及 `trade-amount-takes-the-largest-listed-cap`。
 
 验证：`dotnet agenthost/bin/Release/net8.0/ChronicleAgentHost.dll --provider-self-test` → `"passed":true`、EXIT=0。
+真机复验（`TestResults/20261130-171132` / `173724` / `174254` / `174831`）：买满仓确实成交（food 2 → 21.95），但**交易界面内的 state 读不到结果**——金币始终报 1000、食物仍报 2，因为集市/背包界面缓存了钱袋与干粮。所以“在界面里等金币逆差”这条思路本身不成立：`WaitForAcceptedTradeSettlementAsync` 已删除，改成接受 `accepted` 后**关掉界面**（`inventoryDone`）并把结算证明交给调用方（记 `town-trade-confirm-accepted-settlement-deferred-to-caller`，回执带 `acceptedSettlementUnverified`，不声称金币逆差）。当前卡点变成 `town-trade-final-state-invalid`：买入之后终态不是干净地图，下一步要查清它是集市菜单还是原生询问。
 
 ## Contract 7.806 — 同伴腿不再把 400 个决策耗在同一扇关着的门上
 
