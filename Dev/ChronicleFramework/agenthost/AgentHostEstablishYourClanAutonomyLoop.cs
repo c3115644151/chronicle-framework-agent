@@ -766,6 +766,7 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
         var banditPursuitSimulationCount = 0;
         var banditDisengageAttempts = 0;
         var abandonedBanditIds = new HashSet<string>(StringComparer.Ordinal);
+        string? lastTownMenuSignature = null;
         var checkpointClient = client as IAgentHostCampaignCheckpointNativeClient;
         JsonObject? campaignCheckpoint = null;
         var objectiveAttemptMemory = AgentHostEycObjectiveAttemptMemory.Empty();
@@ -1119,6 +1120,32 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                             ReadString(questTroopScreen, "failure") ?? "The original Issue PartyScreen assignment did not reach a verified Native close state.",
                             ReadString(questTroopScreen["termination"] as JsonObject, "reason"));
                     continue;
+                }
+                // Whether a Town menu actually offers an Arena entry decides if tournament prize money is a
+                // reachable income path at all (contract 7.843 left it unproven), so record each distinct menu.
+                if (current.RootElement.TryGetProperty("state", out var townMenuElement) && townMenuElement.ValueKind == JsonValueKind.Object &&
+                    JsonNode.Parse(townMenuElement.GetRawText())?.AsObject() is JsonObject townMenuState &&
+                    ReadString(townMenuState["context"] as JsonObject, "menuId") == "town")
+                {
+                    var townOptionIds = (townMenuState["availableMenuOptions"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
+                        .Select(option => ReadString(option, "id"))
+                        .Where(id => !string.IsNullOrWhiteSpace(id))
+                        .Select(id => id!)
+                        .OrderBy(id => id, StringComparer.Ordinal)
+                        .ToArray();
+                    var townOptionSignature = string.Join(",", townOptionIds);
+                    if (lastTownMenuSignature != townOptionSignature)
+                    {
+                        lastTownMenuSignature = townOptionSignature;
+                        AgentHostHarnessProgressTrace.RecordPassiveObservation("town-menu-options", new JsonObject
+                        {
+                            ["settlementId"] = ReadString(townMenuState["location"] as JsonObject, "currentSettlementId"),
+                            ["optionCount"] = townOptionIds.Length,
+                            ["options"] = new JsonArray(townOptionIds.Select(id => (JsonNode?)JsonValue.Create(id)).ToArray()),
+                            ["hasArenaEntry"] = townOptionIds.Any(id => id.Contains("arena", StringComparison.OrdinalIgnoreCase) ||
+                                id.Contains("tournament", StringComparison.OrdinalIgnoreCase))
+                        });
+                    }
                 }
                 // A modal opened by a previous leg (a trade confirm warning, a leave prompt) makes every
                 // objective child refuse the state, so each round would burn a decision proving the same thing

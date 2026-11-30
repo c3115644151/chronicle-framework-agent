@@ -566,6 +566,22 @@ internal static class AgentHostTownTradeLoop
                 }
                 if (action == "menuSelect")
                 {
+                    // The Town menu is opened by this child, so the parent never sees its option list: record it
+                    // here, because whether an Arena entry exists decides if prize money is reachable at all.
+                    var townOptions = (state["availableMenuOptions"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
+                        .Select(option => ReadString(option, "id"))
+                        .Where(id => !string.IsNullOrWhiteSpace(id))
+                        .Select(id => id!)
+                        .ToArray();
+                    AgentHostHarnessProgressTrace.RecordPassiveObservation("town-menu-options", new JsonObject
+                    {
+                        ["settlementId"] = ReadString(state["location"] as JsonObject, "currentSettlementId"),
+                        ["menuId"] = ReadString(state["context"] as JsonObject, "menuId"),
+                        ["optionCount"] = townOptions.Length,
+                        ["options"] = new JsonArray(townOptions.Select(id => (JsonNode?)JsonValue.Create(id)).ToArray()),
+                        ["hasArenaEntry"] = townOptions.Any(id => id.Contains("arena", StringComparison.OrdinalIgnoreCase) ||
+                            id.Contains("tournament", StringComparison.OrdinalIgnoreCase))
+                    });
                     var exitedSettlementId = ReadString(state["location"] as JsonObject, "currentSettlementId");
                     if (ReadString(arguments, "optionId") is string optionId && IsLeaveOption(state, optionId))
                     {

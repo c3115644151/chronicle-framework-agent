@@ -1,6 +1,16 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.843
+Contract version: 7.844
+
+## Contract 7.844 — 竞技场入口在城镇菜单里，缺的是一条桥（实测）
+
+7.843 的结论"EYC 没有进城→竞技场的入口"被实测推翻了一半：城镇菜单**确实**提供 `town_arena`。
+
+- 被动诊断 'town-menu-options'（父循环 + 交易切片的 menuSelect 分支各记一次）在 `TestResults/20261201-050112` 记到 `town_ES3` 的 16 项菜单：`talk_to_garrison_commander_town, manage_alley, town_keep, town_arena, town_backstreet, manage_production, manage_production_cheat, manage_warehouse, recruit_volunteers, talk_to_steward_for_revenue_town, trade, town_smithy, town_streets, town_wait, town_return_to_army, town_leave`，`hasArenaEntry=true`。
+- 因此缺口不是"没有入口"，而是**没有任何地方去点它**：`AgentHostTournamentLoop` 的动作目录要求 `gameState == MissionState` 且 `tournament.available`（`agenthost/AgentHostTournamentLoop.cs:197-205`），父循环也不会发出 `menuSelect{town_arena}`。
+- 诊断挂在交易切片的 `menuSelect` 分支，因为城镇菜单是那个子流程打开的：父循环看不到 `menuId == town`，放在父循环那半份永远不触发（保留无害，但不作为证据来源）。
+
+结论：竞技场奖金仍是"够得到但没接上"，下一步是一条有界入口——金币低于阈值且停在城镇时 `menuSelect{town_arena}` → 交给现有锦标赛切片 → 结束后回到原城镇菜单。
 
 ## Contract 7.843 — 锦标赛切片存在，但 EYC 够不到它（结构事实）
 
