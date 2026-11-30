@@ -1,6 +1,6 @@
-#Requires -Version 7.0
+﻿#Requires -Version 7.0
 $script:AuditedHarnessDiagnosticSource = 'SubModule.cs'
-$script:AuditedHarnessDiagnosticSha256 = '25dc5f95b1bcc5c85b02ecd56b25c3b00e1bedf3ef120a40ea31e250c41d1863'
+$script:AuditedHarnessDiagnosticSha256 = 'f690c8767935e37cac09b016936e4e31e0e19124db86c938bf005633dfab9aa1'
 
 function Get-ChronicleCanonicalTextSha256 {
     [CmdletBinding()]

@@ -1813,7 +1813,7 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
                         client is IAgentHostBattleSimulationNativeClient pursuitBattleClient)
                     {
                         banditPursuitSimulationCount++;
-                        using var pursuitBattleRequest = await BuildCurrentBattleInterruptionRequestAsync(request, questDetailsClient, objectiveId, elapsed.Token);
+                        using var pursuitBattleRequest = await BuildCurrentBattleInterruptionRequestAsync(request, questDetailsClient, objectiveId, elapsed.Token, failedState.RootElement);
                         using var pursuitClock = CancellationTokenSource.CreateLinkedTokenSource(elapsed.Token);
                         pursuitClock.CancelAfter(MaxVisibleBanditPursuitWallClock);
                         var pursuitStopwatch = Stopwatch.StartNew();
@@ -2417,12 +2417,26 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
     internal static bool ShouldReconsiderUnavailableObjectives(bool journalProgressChanged) => journalProgressChanged;
 
     private static async Task<JsonDocument> BuildCurrentBattleInterruptionRequestAsync(JsonElement parentRequest,
-        IAgentHostQuestDetailsNativeClient questDetailsClient, string interruptedObjectiveId, CancellationToken cancellationToken)
+        IAgentHostQuestDetailsNativeClient questDetailsClient, string interruptedObjectiveId, CancellationToken cancellationToken,
+        JsonElement interruptedNative = default)
     {
         using var details = await questDetailsClient.ReadQuestDetailsAsync(QuestId, cancellationToken);
         var objectives = AgentHostEstablishYourClanGoalLoop.BuildJournalObjectives(ReadQuestDetailsData(details.RootElement));
-        return BuildBattleInterruptionRequest(parentRequest,
+        var request = BuildBattleInterruptionRequest(parentRequest,
             AgentHostEstablishYourClanGoalLoop.BuildObjectiveSnapshot(objectives), interruptedObjectiveId);
+        if (interruptedNative.ValueKind == JsonValueKind.Object)
+        {
+            var bandit = FindVisibleHostileBandit(interruptedNative);
+            if (bandit.Id is not null)
+            {
+                var node = JsonNode.Parse(request.RootElement.GetRawText())!.AsObject();
+                node["visibleHostilePartyId"] = bandit.Id;
+                node["visibleHostilePartyName"] = bandit.Name;
+                request.Dispose();
+                return JsonDocument.Parse(node.ToJsonString());
+            }
+        }
+        return request;
     }
 
     private static async Task<string> BuildCurrentEycNativeInquiryGoalAsync(JsonElement parentRequest,
@@ -2626,6 +2640,26 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
         double campaignDay) =>
         !string.IsNullOrWhiteSpace(targetSettlementId) && double.IsFinite(campaignDay) &&
         (!missingTargetsAtCampaignDay.TryGetValue(targetSettlementId, out var priorDay) || campaignDay > priorDay);
+
+    // The party the movement monitor stopped for is already on the map in front of the player. Handing the
+    // child its id keeps the pursuit from depending on a fresh party scan that may not list it.
+    internal static (string? Id, string? Name) FindVisibleHostileBandit(JsonElement native)
+    {
+        if (native.ValueKind != JsonValueKind.Object ||
+            !native.TryGetProperty("state", out var stateElement) || stateElement.ValueKind != JsonValueKind.Object ||
+            !stateElement.TryGetProperty("nearbyParties", out var parties) || parties.ValueKind != JsonValueKind.Array)
+            return (null, null);
+        foreach (var party in parties.EnumerateArray())
+        {
+            if (party.ValueKind != JsonValueKind.Object) continue;
+            if (!party.TryGetProperty("hostile", out var hostile) || hostile.ValueKind != JsonValueKind.True) continue;
+            if (!party.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String) continue;
+            if (!string.Equals(type.GetString(), "bandit", StringComparison.Ordinal)) continue;
+            var id = ReadString(party, "id");
+            return string.IsNullOrWhiteSpace(id) ? (null, null) : (id, ReadString(party, "name"));
+        }
+        return (null, null);
+    }
 
     internal static bool HasVisibleHostileBandit(JsonElement native)
     {

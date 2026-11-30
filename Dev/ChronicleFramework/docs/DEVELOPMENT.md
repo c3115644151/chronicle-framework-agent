@@ -1,6 +1,6 @@
-# Chronicle Framework 开发与 Harness 契约
+﻿# Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.797
+Contract version: 7.798
 
 ## Contract 7.747 — Host 有界驱动 Mission 会话（首次真机走通遭遇对话）
 
@@ -2312,6 +2312,27 @@ A0/A30/A60: day=91077.375, moving=False, tc=StoppablePlay   （仍然完全不�
 ```
 
 一次变更只推进一个验收层或一个消费者。新 API 先 Probe；行为代码先只读；写入原版状态前必须有基线、回滚和回归测试。
+
+## Contract 7.798 — 让队伍在地图上真的跑起来（旅行快进），并修掉它和决策停顿的冲突
+
+玩家反馈（m24072）："为什么我感觉玩家很久没有动过了？……在游戏界面中始终只能看到玩家在大地图上"。查证后的两条事实：
+
+1. **它确实在做事，但大半在界面里**：同轮实况快照 金币 1000→0、队伍 1→20、同伴 1/1 达成、战役日 91077.375→91078.375，动作集中在城镇/村庄菜单、招募界面、队伍界面与对话。
+2. **赶路是 1 倍速**：agent 从不碰时间控制（为了回执可复现），一次跨城旅行要吃掉现实时间十几分钟，画面上就表现为"站着不动"。
+
+改动：`mod/ChronicleAgentTravelPace.cs`（新增），在 `SubModule.OnCampaignTick` 每帧调用。条件：Host 掌着输入、队伍在移动、不在定居点、没有遭遇/询问、时钟未被锁、且**视野 35% 内没有敌对队伍**时才把时间控制推到游戏自带的 `StoppableFastForward`；任何一条不满足立刻退回 `StoppablePlay`。
+
+两处必须记住的坑（都产生了真失败）：
+- **和 Host 的"遇敌停表"抢时钟**：Host 为敌对决策把时钟停下，快进又把它推起来 → 追击以 `visible-hostile-native-pause-unverified` 失败（`TestResults/20261130-075953`，65 决策整轮退出）。现在只要观察到时钟被外部停到 `Stop`，就**锁存**到该移动目标结束，不再推。
+- **视野半径不能等于 SeeingRange**：用 `SeeingRange + 2` 时，一个在视野边缘跟着走的土匪就能让快进整程失效（诊断 `agent-travel-pace-skipped|hostileInSight=True` 连续数百条）。改为 `max(6, SeeingRange * 0.35)`。
+
+真机证据（`Documents/Mount and Blade II Bannerlord/Configs/ModLogs/chronicle-framework.log`）：`agent-travel-pace|fastForward=true` 在 02:07:03、02:15:53、02:16:19 多次出现，遇到近距离敌对后立刻 `fastForward=false|restore=StoppablePlay`；本轮未再出现 `visible-hostile-native-pause-unverified`。
+
+同轮把追击链路打通了两段：
+- 父循环把**打断它的那只可见土匪 id** 直接传给战斗子流程（`visibleHostilePartyId`），子流程把它种进 `observedTargets`——此前子流程要靠一次 `mapPartyTargets` 重新发现它，常常发现不了，只能空等；
+- 确定性 provider 的两条判据：**唯一动作是只读查询时优先执行**（不能被 `observeAgain` 饿死），**唯一动作是推进型动作（如 `pursue`）时也直接执行**，只有 `move`/`menuSelect` 才继续等。自测 `sole-native-read-beats-observe`、`sole-pursuit-outranks-observe`、`passive-observe-survives-without-a-read`；战斗子流程另加 8 次被动等待上限（`battle-passive-wait-limit`）。
+
+**仍未解决（下一步主线）**：现在出现新的抖动——土匪打断招聘移动 → 追击进入遭遇 → 子流程以 `native-encounter-left-no-battle` 结束（队伍当时 1 人，provider 按"打不过就不打"的判据拒绝开战）→ 重规划 → 再被同一只土匪打断。要断这个环，需要：①打完/离开后把该土匪 id 记成"本次绕开"并换目标；②队伍够强时才能打，而队伍够强又依赖 partySize 腿不被打断。这是阶段①当前唯一的结构性障碍。
 
 ## Contract 7.797 — 面板重做：按玩家注意力排序，并且能暂停
 

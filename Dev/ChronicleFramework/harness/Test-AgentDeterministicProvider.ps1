@@ -198,8 +198,12 @@ function Get-GoalControlSlug([string]$control) {
         'tradeOptions', 'prisonerRecruitmentOptions', 'partyUpgradeOptions', 'questDetails', 'tournamentOptions')
     $soleActionName = if ($actions.Count -eq 1) { [string](Get-Arg $actions[0] 'action') } else { $null }
     $soleActionIsRead = $soleActionName -and ($readActions -ccontains $soleActionName)
+    # observeAgain exists to let Native movement resolve. A pursuit, a dialogue step or a battle step is not
+    # movement, so a sole progress action is always taken; only move/menuSelect still wait.
+    $waitOnlyActions = @('move', 'menuSelect')
+    $soleActionWaitsForMovement = (-not $soleActionName) -or ($waitOnlyActions -ccontains $soleActionName)
     # Bounded observe-again control: wait 1-10 seconds, Host-side only.
-    if ($controls -ccontains 'observeAgain' -and ($actions.Count -eq 0 -or ($actions.Count -eq 1 -and -not $soleActionIsRead))) {
+    if ($controls -ccontains 'observeAgain' -and ($actions.Count -eq 0 -or ($actions.Count -eq 1 -and $soleActionWaitsForMovement))) {
         return @{ control = 'observeAgain'; waitSeconds = (Get-ObserveWaitSeconds $decisionInput); rationale = 'deterministic: wait for fresh Native observation' }
     }
     # Objective planner: choose the first unmet objective from the current Journal snapshot.
@@ -281,6 +285,9 @@ if ($SelfTest) {
     }
     T 'priority-over-first' '{"allowedActions":[{"action":"move","arguments":[],"argumentValues":{}},{"action":"recruitOptions","arguments":[],"argumentValues":{}}],"allowedControls":[],"observation":{}}' {
         param($d) $d.action -ceq 'recruitOptions'
+    }
+    T 'sole-pursuit-outranks-observe' '{"allowedActions":[{"action":"pursue","arguments":["PartyId"],"argumentValues":{}}],"allowedControls":["observeAgain"],"observation":{"state":{}}}' {
+        param($d) $d.action -ceq 'pursue'
     }
     T 'sole-native-read-beats-observe' '{"allowedActions":[{"action":"mapPartyTargets","arguments":[],"argumentValues":{}}],"allowedControls":["observeAgain"],"observation":{"state":{}}}' {
         param($d) $d.action -ceq 'mapPartyTargets'

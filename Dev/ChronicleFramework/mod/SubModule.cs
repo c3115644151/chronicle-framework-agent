@@ -713,6 +713,7 @@ internal sealed class ChronicleCampaignBehavior : CampaignBehaviorBase
         CampaignTickCount++;
         LastCampaignDeltaTime = deltaTime;
         LastCampaignDay = TaleWorlds.CampaignSystem.CampaignTime.Now.ToDays;
+        ChronicleAgentTravelPace.Tick();
         if (Environment.GetEnvironmentVariable(HarnessModeVariable) == "campaign-actor-think-trace" && !_campaignActorThinkTraceCaptured)
         {
             _campaignActorThinkTraceScanElapsed += deltaTime;

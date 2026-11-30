@@ -63,6 +63,20 @@ internal static class AgentHostBattleSimulationLoop
         var playerRetreated = false;
         var requestedTargetId = (string?)null;
         var observedTargets = new JsonArray();
+        // A party the interruption already showed on the map is seeded as an observed bandit, so the
+        // pursuit does not have to rediscover it through a party scan that may not list it yet.
+        var seededVisiblePartyId = ReadString(request, "visibleHostilePartyId");
+        if (!string.IsNullOrWhiteSpace(seededVisiblePartyId))
+        {
+            observedTargets.Add(new JsonObject
+            {
+                ["id"] = seededVisiblePartyId,
+                ["name"] = ReadString(request, "visibleHostilePartyName"),
+                ["type"] = "bandit",
+                ["hostile"] = true,
+                ["seededFromMapInterruption"] = true
+            });
+        }
         var mapPartyTargetsQueried = false;
         var huntSearchedSettlementIds = new HashSet<string>(StringComparer.Ordinal);
         var huntTravelLegCount = 0;

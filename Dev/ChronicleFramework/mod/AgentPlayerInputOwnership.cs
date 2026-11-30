@@ -43,6 +43,10 @@ internal static class ChroniclePlayerInputOwnership
     private static bool _toggleKeyWasDown;
     private static bool _harnessInputLockReported;
     private static bool _playerTakeover;
+
+    // Travel pace asks one question: may the mod move the game clock on the player's behalf right now?
+    internal static bool AgentOwnsInputForPace =>
+        !_playerTakeover && (ChronicleAgentRuntimeController.ShouldOwnPlayerInput || IsHarnessAgentInputLockRequested());
     private static bool _pauseGuardInstalled;
     private static bool _stopKeyWasDown;
     private static bool _failsafeTakeoverKeyWasDown;
