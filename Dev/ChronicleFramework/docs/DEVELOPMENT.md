@@ -1,7 +1,16 @@
 # Chronicle Framework 开发与 Harness 契约
 - `settlementOverlayCharacters`是schema 21中的有限视图，只在Settlement Characters overlay当前可见时按本体`MenuLocations + HeroAgentLocationModel.WillBeListedInOverlay`生成，并携带玩家Overlay显示的Issue/Quest标记。用户确认聚落人物与地图贵族领主名旁都有蓝色委托标记；W2-AU将Native Party Nameplate的类别补到`mapPartyTargets`，不暴露全局Issue/Quest清单，并由临时Native Issue与引擎帧验证`AvailableIssue`。`talkToSettlementHero(HeroId)`经QuickTalkPermission和CampaignMapConversation作地图快速“交谈”；`visitSettlementHero(HeroId)`经Visit permission进入NPC的Location Mission。W2-D运行`TestResults/20261001-101331`验证QuickTalk返回原Village菜单/MapState，`20261001-095934`验证Visit进入目标Mission；二者不可混称。两者都只接受本轮可见overlay名单，不用Harness全场景Notable诊断里的隐藏ID。
-Contract version: 7.838
+Contract version: 7.839
 
+## Contract 7.839 — 强敌挡路时狩猎窗口立即交回，不再熬完 7 分钟
+
+`20261201-041126` 在 `native-visible-hostile-bandit-interrupted-settlement-move` 之后只剩每 10 秒一次的 `state` 轮询，整整几分钟没有任何 `pursue` 或战斗动作：可见土匪把路挡住，而狩猎窗口（`MaxHuntWatchWindows`，窗口约 7 分钟）还在空转。
+
+改动（`agenthost/AgentHostBattleSimulationLoop.cs`）：狩猎移动窗口看到可见敌对土匪时，先按 3:2 判据检查是否**有任何一支打得过**；一支都没有就直接以 `hunt-blocked-by-stronger-bandit` 交回父级（trace `renown-hunt-blocked-by-stronger-bandit`，带 visibleHostileBanditCount / ownHealthy），让父级走绕行，而不是把时间耗在等待上。
+
+同时把 `hunt-blocked-by-stronger-bandit` 加进父级 `IsSafeObjectiveRouteUnavailable` 的 renown 与 partySize 安全集合，避免整轮被判失败。
+
+证据：Host 编译通过；`TestResults/20261201-042150` 起跑后供给照常成交。**未验证**：这一轮还没走到狩猎段，交回与绕行链路未获真机确认。
 ## Contract 7.838 — 打不过的土匪要绕，不要等
 
 3:2 判据上线后，`20261201-040714` 里土匪挡路时既不追击（不够格）也不绕开——父循环进入可见敌人等待窗口（`state` 每 10 秒轮询一次），几分钟后重新规划又撞上同一支。

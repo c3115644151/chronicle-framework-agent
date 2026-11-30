@@ -3067,7 +3067,8 @@ internal static class AgentHostEstablishYourClanAutonomyLoop
             "gold-sale-no-safe-native-action" or "gold-loot-no-current-visible-bandit" or "training-issue-no-visible-direct-offer" or "training-issue-no-safe-settlement-visible" or
             "training-issue-no-current-native-action" or "training-issue-battle-subflow-failed" or "training-issue-action-rejection-limit" or
             "training-issue-direct-offer-unavailable" or "training-issue-direct-offer-rejected" or "gold-sale-budget-exhausted-safe-map-recovered";
-        if (objectiveId == "renown") return termination is "provider-failure-returned-to-map" or "no-safe-action" or "native-encounter-left-no-battle";
+        if (objectiveId == "renown") return termination is "provider-failure-returned-to-map" or "no-safe-action" or "native-encounter-left-no-battle" or "hunt-blocked-by-stronger-bandit";
+        if (objectiveId == "partySize") return termination is "hunt-blocked-by-stronger-bandit";
         if (objectiveId is "partySize" or "companions")
             // A bandit that interrupted travel, plus the pursuit/disengage attempt that followed, leaves the
             // route blocked for now but the goal reachable: block this leg and let the planner pick another

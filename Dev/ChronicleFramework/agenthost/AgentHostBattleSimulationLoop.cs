@@ -1056,6 +1056,30 @@ internal static class AgentHostBattleSimulationLoop
                     };
                     if (huntVisibleTargets.Count > 0)
                     {
+                        // Travel has been paused by a hostile the party is not allowed to fight: the bandit
+                        // stands between the party and the road, so every later leg walks into it again
+                        // (TestResults/20261201-041126 burned minutes polling state). Report it instead of
+                        // resuming the same route.
+                        var huntOwnHealthy = Math.Max(ReadInt((huntWatch["state"] as JsonObject)?["party"] as JsonObject, "members", 0) -
+                            ReadInt((huntWatch["state"] as JsonObject)?["party"] as JsonObject, "wounded", 0), 1);
+                        var anyWinnable = huntVisibleTargets.OfType<JsonObject>().Any(target => IsWinnableBanditTarget(target, huntOwnHealthy));
+                        if (!anyWinnable)
+                        {
+                            ledger.Trace.Add(new JsonObject
+                            {
+                                ["stage"] = "renown-hunt-blocked-by-stronger-bandit",
+                                ["visibleHostileBanditCount"] = huntVisibleTargets.Count,
+                                ["ownHealthy"] = huntOwnHealthy,
+                                ["nativeActionSent"] = false
+                            });
+                            var blockedRenownAfter = ReadRenown((huntWatch["state"] as JsonObject) ?? new JsonObject());
+                            return BuildResult(runId, provider, "interrupted", ledger, actionsExecuted,
+                                "hunt-blocked-by-stronger-bandit",
+                                "A visible hostile bandit outnumbers what this party may safely fight; the route is blocked and the parent must step around it.",
+                                "hunt-blocked-by-stronger-bandit", startDay, initialNative, huntWatch,
+                                renownBefore, blockedRenownAfter, battleResult, playerRetreated, requestedTargetId, battleWasStarted, battleFinishReceipt,
+                                recoverPlayerCaptivity, captivityObserved, captivityChoiceOptionId);
+                        }
                         observedTargets = CloneArray(huntVisibleTargets);
                         mapPartyTargetsQueried = true;
                     }
